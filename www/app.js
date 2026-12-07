@@ -653,13 +653,19 @@ async function fetchPrices(manual) {
     if (TAB === 'birikim') vBirikim();
   } catch (e) { if (manual) toast('Fiyatlar alınamadı. İnternet bağlantını kontrol et.', true); }
 }
-function priceOf(type) {
+function priceOf(type, side) {
   if (type === 'TL') return 1;
   const p = S.prices && S.prices.items[type];
-  return p ? p.buy : 0;
+  return p ? (side === 'sell' ? p.sell : p.buy) : 0;
 }
+const DIRS = { var: 'Varlığım', borc: 'Borcum', alacak: 'Alacağım' };
 function vBirikim() {
-  const rows = S.assets.map(a => { const pr = priceOf(a.type), val = a.qty * pr; return { a, pr, val, pl: a.cost ? val - a.cost : null }; });
+  const all = S.assets.map(a => { const d = a.dir || 'var', pr = priceOf(a.type, d === 'borc' ? 'sell' : 'buy'); return { a, d, pr, val: a.qty * pr }; });
+  const rows = all.filter(r => r.d === 'var').map(r => Object.assign(r, { pl: r.a.cost ? r.val - r.a.cost : null }));
+  const debts = all.filter(r => r.d === 'borc'), recv = all.filter(r => r.d === 'alacak');
+  const dTot = debts.reduce((s, r) => s + r.val, 0), rTot = recv.reduce((s, r) => s + r.val, 0);
+  const people = list => { const m = {}; list.forEach(r => { const k = r.a.kisi || '—'; (m[k] = m[k] || []).push(r); }); return m; };
+  const plist = (list, cls) => Object.entries(people(list)).map(([k, rs]) => `<div style="margin-bottom:6px"><div class="row"><b>${esc(k)}</b><b class="${cls}">${fmtTL0(rs.reduce((s, r) => s + r.val, 0))}</b></div>${rs.map(r => `<div class="it" data-as="${r.a.id}" style="padding:6px 0"><div class="l"><div class="s">${fmtN(r.a.qty, 3)} ${ASSETS[r.a.type].birim} ${ASSETS[r.a.type].ad}${r.a.date ? ' · ' + dLabelY(r.a.date) : ''}${r.a.note ? ' · ' + esc(r.a.note) : ''}</div></div><div class="s">${fmtTL0(r.val)} ›</div></div>`).join('')}</div>`).join('');
   const total = rows.reduce((s, r) => s + r.val, 0);
   const cost = rows.filter(r => r.a.cost).reduce((s, r) => s + r.a.cost, 0);
   const valWithCost = rows.filter(r => r.a.cost).reduce((s, r) => s + r.val, 0);
@@ -667,7 +673,8 @@ function vBirikim() {
   rows.forEach(r => { const g = groups[r.a.type] || (groups[r.a.type] = { qty: 0, val: 0 }); g.qty += r.a.qty; g.val += r.val; });
   const pAt = S.prices ? S.prices.at : null;
   $('#view').innerHTML = `
-  <div class="kpis"><div class="kpi dark" style="grid-column:1/3"><div class="k">Toplam birikim (alış fiyatıyla)</div><div class="n">${fmtTL0(total)}</div>
+  <div class="kpis">${dTot || rTot ? `<div class="kpi"><div class="k">Altın/döviz borcum</div><div class="n red">${fmtTL0(dTot)}</div></div><div class="kpi"><div class="k">Alacağım</div><div class="n grn">${fmtTL0(rTot)}</div></div>
+    <div class="kpi" style="grid-column:1/3"><div class="k">Net (birikim + alacak − borç)</div><div class="n">${fmtTL0(total + rTot - dTot)}</div></div>` : ''}<div class="kpi dark" style="grid-column:1/3"><div class="k">Toplam birikim (alış fiyatıyla)</div><div class="n">${fmtTL0(total)}</div>
     ${cost ? `<div style="font-size:13px;margin-top:4px;color:${valWithCost - cost >= 0 ? '#86efac' : '#fca5a5'}">${valWithCost - cost >= 0 ? '+' : ''}${fmtTL0(valWithCost - cost)} (maliyeti girilenlerde)</div>` : ''}</div></div>
   <div class="box"><div class="row"><h3 style="margin:0">Güncel fiyatlar</h3><button class="btn sm sec" id="rf">Yenile</button></div>
     <div class="mute" style="margin:4px 0 8px">${pAt ? 'Son güncelleme: ' + esc(pAt) : 'Henüz fiyat alınmadı'} · Kaynak: Truncgil serbest piyasa</div>
@@ -678,26 +685,34 @@ function vBirikim() {
     ${Object.keys(groups).length ? `<table class="st">${Object.entries(groups).map(([k, g]) => `<tr><td>${ASSETS[k].ad} · ${fmtN(g.qty, 3)} ${ASSETS[k].birim}</td><td>${fmtTL0(g.val)}</td></tr>`).join('')}</table>` : '<div class="empty">Henüz varlık eklemedin.</div>'}
     <button class="btn" id="na">＋ Varlık ekle</button>
   </div>
+  <div class="box"><h3>Altın / döviz borçlarım</h3>${debts.length ? plist(debts, 'red') : '<div class="empty">Borç yok.</div>'}<button class="btn sm sec" id="nb" style="margin-top:6px">＋ Borç ekle</button>
+    <div class="mute" style="margin-top:6px">Borç, kuyumcunun satış fiyatıyla hesaplanır (geri ödemek için alman gereken tutar).</div></div>
+  <div class="box"><h3>Alacaklarım</h3>${recv.length ? plist(recv, 'grn') : '<div class="empty">Alacak yok.</div>'}<button class="btn sm sec" id="nal" style="margin-top:6px">＋ Alacak ekle</button></div>
   ${rows.length ? `<div class="box"><h3>Alım kayıtları</h3><div class="list">${rows.map(r => `<div class="it" data-as="${r.a.id}"><div class="l"><div class="t">${ASSETS[r.a.type].ad} · ${fmtN(r.a.qty, 3)} ${ASSETS[r.a.type].birim}</div><div class="s">${r.a.date ? dLabelY(r.a.date) : ''}${r.a.cost ? ' · maliyet ' + fmtTL0(r.a.cost) : ''}${r.a.note ? ' · ' + esc(r.a.note) : ''}</div></div><div style="text-align:right"><div class="v">${fmtTL0(r.val)}</div>${r.pl != null ? `<div class="${r.pl >= 0 ? 'grn' : 'red'}" style="font-size:12.5px">${r.pl >= 0 ? '+' : ''}${fmtTL0(r.pl)}</div>` : ''}</div></div>`).join('')}</div></div>` : ''}
   <div class="mute">Değer, kuyumcunun senden alış fiyatıyla hesaplanır (bozdurursan eline geçecek yaklaşık tutar).</div>`;
   $('#rf').onclick = () => fetchPrices(true);
   $('#na').onclick = () => assetSheet(null);
+  $('#nb').onclick = () => assetSheet(null, 'borc');
+  $('#nal').onclick = () => assetSheet(null, 'alacak');
   $$('[data-as]').forEach(el => el.onclick = () => assetSheet(el.dataset.as));
 }
-function assetSheet(id) {
-  const a = id ? S.assets.find(x => x.id === id) : { type: 'GRA', qty: '', cost: '', date: today(), note: '' };
-  openSheet(`<h2>${id ? 'Varlığı düzenle' : 'Varlık ekle'}</h2>
+function assetSheet(id, dir0) {
+  const a = id ? S.assets.find(x => x.id === id) : { type: 'GRA', qty: '', cost: '', date: today(), note: '', dir: dir0 || 'var', kisi: '' };
+  const dir = a.dir || 'var';
+  openSheet(`<h2>${id ? 'Düzenle' : dir === 'borc' ? 'Borç ekle' : dir === 'alacak' ? 'Alacak ekle' : 'Varlık ekle'}</h2>
+    ${dir !== 'var' ? `<div class="lbl" style="margin-top:0">${dir === 'borc' ? 'Kime borçlusun' : 'Kimden alacaklısın'}</div><input class="fld" id="ak" value="${esc(a.kisi || '')}" placeholder="Ad">` : ''}
     <div class="lbl" style="margin-top:0">Tür</div><div class="chips" id="at">${Object.keys(ASSETS).map(k => `<button class="chip ${k === a.type ? 'on' : ''}" data-k="${k}">${ASSETS[k].ad}</button>`).join('')}</div>
     <div class="grid2"><div><div class="lbl">Miktar (<span id="ab">${ASSETS[a.type].birim}</span>)</div><input class="fld" id="aq" inputmode="decimal" value="${a.qty === '' ? '' : fmtN(a.qty, 3)}"></div>
-    <div><div class="lbl">Toplam maliyet ₺</div><input class="fld" id="ac" inputmode="decimal" placeholder="İsteğe bağlı" value="${a.cost ? fmtN(a.cost) : ''}"></div></div>
-    <div class="grid2"><div><div class="lbl">Alış tarihi</div><input type="date" class="fld" id="ad" value="${a.date || today()}"></div><div><div class="lbl">Not</div><input class="fld" id="an" value="${esc(a.note || '')}"></div></div>
-    <button class="btn" id="as">Kaydet</button>${id ? '<button class="btn danger" id="ax">Sil</button>' : ''}`, box => {
+    ${dir === 'var' ? `<div><div class="lbl">Toplam maliyet ₺</div><input class="fld" id="ac" inputmode="decimal" placeholder="İsteğe bağlı" value="${a.cost ? fmtN(a.cost) : ''}"></div>` : '<div></div>'}</div>
+    <div class="grid2"><div><div class="lbl">${dir === 'var' ? 'Alış tarihi' : 'Tarih'}</div><input type="date" class="fld" id="ad" value="${a.date || today()}"></div><div><div class="lbl">Not</div><input class="fld" id="an" value="${esc(a.note || '')}"></div></div>
+    <button class="btn" id="as">Kaydet</button>${id ? `<button class="btn danger" id="ax">${dir === 'borc' ? 'Ödendi — sil' : dir === 'alacak' ? 'Tahsil edildi — sil' : 'Sil'}</button>` : ''}`, box => {
     let type = a.type;
     $$('#at .chip', box).forEach(b => b.onclick = () => { type = b.dataset.k; $$('#at .chip', box).forEach(x => x.classList.toggle('on', x === b)); $('#ab', box).textContent = ASSETS[type].birim; });
     $('#as', box).onclick = () => {
       const qty = parseAmount($('#aq', box).value);
       if (!(qty > 0)) { toast('Miktar gir', true); return; }
-      const rec = { type, qty, cost: parseAmount($('#ac', box).value) || 0, date: $('#ad', box).value, note: $('#an', box).value.trim() };
+      const rec = { type, qty, cost: $('#ac', box) ? (parseAmount($('#ac', box).value) || 0) : 0, date: $('#ad', box).value, note: $('#an', box).value.trim(), dir, kisi: $('#ak', box) ? $('#ak', box).value.trim() : '' };
+      if (dir !== 'var' && !rec.kisi) { toast('Kişi adını gir', true); return; }
       if (id) Object.assign(a, rec); else S.assets.push(Object.assign({ id: uid() }, rec));
       save(); closeSheet(); vBirikim();
     };
