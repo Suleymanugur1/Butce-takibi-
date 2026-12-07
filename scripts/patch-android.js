@@ -4,7 +4,7 @@ const cfg = JSON.parse(fs.readFileSync('capacitor.config.json', 'utf8'));
 const app = cfg.appId, res = 'android/app/src/main/res';
 fs.mkdirSync(path.join(res, 'xml'), { recursive: true });
 const sc = (id, label, long, target) => `  <shortcut android:shortcutId="${id}" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/sc_${id}" android:shortcutLongLabel="@string/sc_${id}_l">
-    <intent android:action="android.intent.action.VIEW" android:data="butcedefteri://${target}" android:targetPackage="${app}" android:targetClass="${app}.MainActivity" />
+    <intent android:action="android.intent.action.VIEW" android:data="butcedefteri://${target}" android:targetPackage="${app}" android:targetClass="${app}.ShortcutTrampoline" />
   </shortcut>`;
 fs.writeFileSync(path.join(res, 'xml/shortcuts.xml'), `<?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
@@ -36,6 +36,11 @@ m = m.slice(0, actEnd) + `
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         ` + m.slice(actEnd);
+m = m.replace('<uses-permission android:name="android.permission.INTERNET" />', `$&
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />`);
+m = m.replace('</application>', `    <activity android:name=".ShortcutTrampoline" android:exported="true" android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    </application>`);
 fs.writeFileSync(mf, m);
 console.log('android yaması uygulandı');
 
@@ -43,6 +48,10 @@ console.log('android yaması uygulandı');
 const bg = 'android/app/build.gradle';
 let g = fs.readFileSync(bg, 'utf8');
 g = g.replace(/android\s*\{/, `android {
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
     signingConfigs {
         fixed {
             storeFile file("../../keystore/debug.keystore")
@@ -53,6 +62,7 @@ g = g.replace(/android\s*\{/, `android {
     }
     buildTypes {
         debug { signingConfig signingConfigs.fixed }
+        release { signingConfig signingConfigs.fixed }
     }`);
 fs.writeFileSync(bg, g);
 console.log('imza ayarı eklendi');
@@ -145,6 +155,23 @@ public class MainActivity extends BridgeActivity {
     }
 }
 `);
+J('ShortcutTrampoline.java', `import android.app.Activity;
+import android.content.Intent;
+import android.os.Bundle;
+
+public class ShortcutTrampoline extends Activity {
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Intent i = new Intent(this, MainActivity.class);
+        i.setAction(Intent.ACTION_VIEW);
+        i.setData(getIntent().getData());
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(i);
+        finish();
+    }
+}
+`);
 J('WidgetBridge.java', `import android.content.Context;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -229,6 +256,7 @@ public class DueWidget extends AppWidgetProvider {
             RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.widget_due);
             v.setOnClickPendingIntent(R.id.w_d_root, WidgetUtil.open(ctx, "kartlar", 201));
             v.setViewVisibility(R.id.w_d_empty, n == 0 ? View.VISIBLE : View.GONE);
+            v.setTextViewText(R.id.w_d_empty, data.has("dues") ? "Ödenecek ekstre yok ✓" : "Güncellemek için uygulamayı aç");
             for (int i = 0; i < 3; i++) {
                 if (i >= n) { v.setViewVisibility(ROW[i], View.GONE); continue; }
                 JSONObject o = dues.optJSONObject(i);

@@ -78,3 +78,6 @@ button,input,select,textarea{font:inherit;color:inherit}
 table.st{width:100%;border-collapse:collapse;font-size:13.5px}
 table.st td{padding:7px 0;border-bottom:1px solid #edf0f4}
 table.st td:last-child{text-align:right;font-weight:600}
+table.st td:last-child{white-space:nowrap}
+#lockov{position:fixed;inset:0;z-index:100;background:#0f1b2d;color:#fff;display:flex;align-items:center;justify-content:center}
+#sheetBox{overscroll-behavior:contain}

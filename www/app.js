@@ -18,6 +18,7 @@ function parseAmount(s) {
   if (!s) return NaN;
   if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
   else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  if (!/^\d+(\.\d+)?$/.test(s)) return NaN;
   return parseFloat(s);
 }
 const pad = n => String(n).padStart(2, '0');
@@ -59,19 +60,31 @@ function blank() {
     cards: [], accts: [], tx: [], recur: [], assets: [], prices: null
   };
 }
+function normalize(d) {
+  const b = blank(), A = k => Array.isArray(d[k]) ? d[k].filter(x => x && typeof x === 'object') : b[k];
+  const o = Object.assign(b, d, { v: 1, cards: A('cards'), accts: A('accts'), tx: A('tx'), recur: A('recur'), assets: A('assets'), cats: A('cats') });
+  o.tx = o.tx.filter(t => typeof t.date === 'string' && /^\d{4}-\d\d-\d\d$/.test(t.date) && +t.amount > 0).map(t => Object.assign({ id: uid(), inst: 1, cat: null, note: '', pay: 'nakit', kind: 'gider' }, t, { amount: +t.amount }));
+  o.cards = o.cards.filter(c => c.id && c.name).map(c => Object.assign({ cut: 15, due: 25, limit: 0, color: CARD_COLORS[0], per: {} }, c, { per: c.per && typeof c.per === 'object' ? c.per : {} }));
+  o.cats = o.cats.filter(c => c.id && c.name && (c.kind === 'gider' || c.kind === 'gelir'));
+  const dc = blank().cats;
+  if (!o.cats.some(c => c.kind === 'gider') || !o.cats.some(c => c.kind === 'gelir')) o.cats = o.cats.concat(dc.filter(c => !o.cats.some(x => x.kind === c.kind)));
+  o.assets = o.assets.filter(a => ASSETS[a.type] && +a.qty > 0);
+  if (o.prices && (typeof o.prices.items !== 'object' || !o.prices.items || !o.prices.got)) o.prices = null;
+  return o;
+}
 function load() {
-  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v) return Object.assign(blank(), s); } catch (e) { }
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && (s.v || Array.isArray(s.tx))) return normalize(s); } catch (e) { }
   return blank();
 }
-let MEMO = null;
-function save() { MEMO = null; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Kaydedilemedi: depolama dolu olabilir', true); } clearTimeout(save.n); save.n = setTimeout(() => { scheduleNotifs(); pushWidget(); }, 1500); }
+let MEMO = null, IDX = null;
+function save() { MEMO = null; IDX = null; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Kaydedilemedi: depolama dolu olabilir', true); } clearTimeout(save.n); save.n = setTimeout(() => { scheduleNotifs(); pushWidget(); }, 1500); }
 
 const cat = id => S.cats.find(c => c.id === id);
 const card = id => S.cards.find(c => c.id === id);
 const acct = id => (S.accts || []).find(a => a.id === id);
 const catName = id => id ? ((cat(id) || {}).name || '—') : 'Belirsiz';
-const faizCat = () => { let c = S.cats.find(x => x.kind === 'gider' && x.name === 'Faiz'); if (!c) { c = { id: uid(), name: 'Faiz', kind: 'gider', limit: 0 }; S.cats.push(c); save(); } return c; };
-const payName = id => id === 'nakit' ? 'Nakit' : (card(id) || acct(id) || {}).name || '—';
+const faizCat = () => { let c = S.cats.find(x => x.sys === 'faiz') || S.cats.find(x => x.kind === 'gider' && x.name === 'Faiz'); if (!c) { c = { id: uid(), name: 'Faiz', kind: 'gider', limit: 0 }; S.cats.push(c); } if (!c.sys) { c.sys = 'faiz'; save(); } return c; };
+const payName = id => id === 'nakit' ? 'Nakit' : (card(id) || acct(id) || {}).name || '(silinmiş)';
 
 /* ---------- esnek hesap (KMH) ----------
    Bakiye = açılış bakiyesi + gelirler/yatırılanlar − giderler. Eksi bakiyeye gün gün faiz işler.
@@ -103,7 +116,8 @@ function cutDate(c, ym) { return (c.per && c.per[ym] && c.per[ym].cut) || ymd(ym
 function dueDate(c, ym) {
   const p = c.per && c.per[ym];
   if (p && p.due) return p.due;
-  return c.due > c.cut ? ymd(ym, c.due) : ymd(addM(ym, 1), c.due);
+  const d = c.due > c.cut ? ymd(ym, c.due) : ymd(addM(ym, 1), c.due);
+  return d > cutDate(c, ym) ? d : ymd(addM(ym, 1), c.due);
 }
 function stmtFor(c, date) {
   const ym = ymOf(date);
@@ -113,8 +127,16 @@ function stmtFor(c, date) {
   }
   return date <= cutDate(c, ym) ? ym : addM(ym, 1);
 }
-function stmtTotal(c, ym) { return r2(cardItems().filter(x => x.c === c && x.stmt === ym).reduce((a, x) => a + x.amt, 0)); }
-function payAmt(c, ym) { return r2(S.tx.filter(t => t.kind === 'odeme' && t.card === c.id && t.stmt === ym).reduce((a, t) => a + t.amount, 0)); }
+function idx() {
+  const items = cardItems();
+  if (IDX && IDX.m === items) return IDX;
+  const tot = {}, ts = {}, pay = {};
+  for (const x of items) { const k = x.c.id + '|' + x.stmt; if (!x.pre) { tot[k] = (tot[k] || 0) + x.amt; if (x.n > 1) ts[k] = (ts[k] || 0) + x.amt; } if (!x.due) x.due = ymOf(dueDate(x.c, x.stmt)); }
+  for (const t of S.tx) if (t.kind === 'odeme') { const k = t.card + '|' + t.stmt; pay[k] = (pay[k] || 0) + t.amount; }
+  return (IDX = { tot, ts, pay, m: items });
+}
+function stmtTotal(c, ym) { return r2(idx().tot[c.id + '|' + ym] || 0); }
+function payAmt(c, ym) { return r2(idx().pay[c.id + '|' + ym] || 0); }
 function stmtRemain(c, ym) { const p = c.per && c.per[ym]; if (p && p.paid === true) return 0; return Math.max(0, r2(stmtTotal(c, ym) - payAmt(c, ym))); }
 function isPaid(c, ym) {
   const p = c.per && c.per[ym];
@@ -139,8 +161,8 @@ function cardItems() {
     if (t.kind !== 'gider' || !card(t.pay)) continue;
     const c = card(t.pay); if (!c) continue;
     const n = Math.max(1, t.inst || 1), s0 = stmtFor(c, t.date);
-    const per = Math.floor((t.amount / n) * 100) / 100, first = r2(t.amount - per * (n - 1));
-    for (let i = 0; i < n; i++) out.push({ tx: t, c, stmt: addM(s0, i), i: i + 1, n, amt: i === 0 ? first : per });
+    const cents = Math.round(t.amount * 100), pc = Math.floor(cents / n), per = pc / 100, first = (cents - pc * (n - 1)) / 100;
+    for (let i = 0; i < n; i++) { const st = addM(s0, i); out.push({ tx: t, c, stmt: st, i: i + 1, n, amt: i === 0 ? first : per, pre: !!(t.paidBefore && dueDate(c, st) < t.paidBefore) }); }
   }
   return (MEMO = out);
 }
@@ -173,19 +195,20 @@ function monthCalc(M) {
   const gelir = S.tx.filter(t => t.kind === 'gelir' && ymOf(t.date) === M).reduce((a, t) => a + t.amount, 0);
   const nakitTx = S.tx.filter(t => t.kind === 'gider' && !card(t.pay) && ymOf(t.date) === M);
   const nakit = nakitTx.reduce((a, t) => a + t.amount, 0);
-  const kartIt = items.filter(x => ymOf(dueDate(x.c, x.stmt)) === M);
+  idx();
+  const kartIt = items.filter(x => x.due === M);
   const kart = kartIt.reduce((a, x) => a + x.amt, 0);
   const kartTaksit = kartIt.filter(x => x.n > 1).reduce((a, x) => a + x.amt, 0);
   const byCat = {};
   nakitTx.forEach(t => byCat[t.cat || ''] = (byCat[t.cat || ''] || 0) + t.amount);
   kartIt.forEach(x => byCat[x.tx.cat || ''] = (byCat[x.tx.cat || ''] || 0) + x.amt);
-  const fc = S.cats.find(x => x.name === 'Faiz' && x.kind === 'gider');
+  const fc = S.cats.find(x => x.sys === 'faiz') || S.cats.find(x => x.name === 'Faiz' && x.kind === 'gider');
   const faiz = fc ? (byCat[fc.id] || 0) : 0;
   // Nakit akışı: kart ödemesi yapıldığı ay cepten çıkar. Henüz ödenmemiş (son ödemesi bu ay ya da geçmiş) ekstreler ayrıca "bekleyen".
   const odenen = S.tx.filter(t => t.kind === 'odeme' && ymOf(t.date) === M).reduce((a, t) => a + t.amount, 0);
   let bekleyen = 0;
   if (M >= ymOf(today())) for (const c of S.cards) {
-    const sts = new Set(items.filter(x => x.c === c).map(x => x.stmt));
+    const sts = new Set(); for (const x of items) if (x.c === c) sts.add(x.stmt);
     for (const ym of sts) { const dm = ymOf(dueDate(c, ym)); if (dm <= M && (dm === M || M === ymOf(today()))) bekleyen += stmtRemain(c, ym); }
   }
   bekleyen = r2(bekleyen);
@@ -199,7 +222,7 @@ function debtCalc() {
   for (const x of cardItems()) {
     const k = x.c.id + x.stmt; if (seen[k]) continue; seen[k] = 1;
     const rem = stmtRemain(x.c, x.stmt); if (rem < 0.01) continue;
-    const tot = stmtTotal(x.c, x.stmt), ts = cardItems().filter(y => y.c === x.c && y.stmt === x.stmt && y.n > 1).reduce((a, y) => a + y.amt, 0);
+    const tot = stmtTotal(x.c, x.stmt), ts = idx().ts[x.c.id + '|' + x.stmt] || 0;
     total += rem; taksit += tot ? ts * rem / tot : 0;
   }
   return { total: r2(total), taksit: r2(taksit) };
@@ -221,14 +244,17 @@ function toast(msg, warn) {
   clearTimeout(toast.h); toast.h = setTimeout(() => t.hidden = true, warn ? 4200 : 2400);
 }
 function openSheet(html, bind) {
-  $('#sheetBox').innerHTML = html; $('#sheet').hidden = false; bind && bind($('#sheetBox'));
+  $('#sheetBox').innerHTML = html; $('#sheet').hidden = false; $('#sheetBox').scrollTop = 0; document.body.style.overflow = 'hidden'; bind && bind($('#sheetBox'));
 }
-function closeSheet() { $('#sheet').hidden = true; $('#sheetBox').innerHTML = ''; }
+function closeSheet() { const was = !$('#sheet').hidden; $('#sheet').hidden = true; $('#sheetBox').innerHTML = ''; document.body.style.overflow = ''; if (was && TAB === 'ekle' && typeof vEkle === 'function') vEkle(); }
 $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
 
+let EDIT_FROM = null;
 function go(tab) {
+  if (tab !== 'ekle' && EDIT) { resetForm(); }
   TAB = tab;
-  $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  const navTab = ['islemler', 'duzenli', 'kategoriler', 'yedek', 'ayarlar'].includes(tab) ? 'diger' : tab;
+  $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === navTab));
   $('#monthnav').hidden = !(tab === 'ozet' || tab === 'islemler');
   $('#mLabel').textContent = ymLabel(MONTH);
   ({ ayarlar: vAyarlar, ekle: vEkle, ozet: vOzet, kartlar: vKartlar, birikim: vBirikim, diger: vDiger, islemler: vIslemler, duzenli: vDuzenli, kategoriler: vKategoriler, yedek: vYedek })[tab]();
@@ -244,10 +270,12 @@ function resetForm() {
   form = { kind: 'gider', cat: null, pay: form.pay && (form.pay === 'nakit' || card(form.pay)) ? form.pay : 'nakit', inst: 1, date: today(), note: '', amount: '' };
 }
 function vEkle() {
+  if (EDIT && !S.tx.some(t => t.id === EDIT)) resetForm();
   const cats = S.cats.filter(c => c.kind === form.kind);
   if (form.cat && !cats.find(c => c.id === form.cat)) form.cat = null;
+  if (form.kind === 'gelir' && !form.cat && cats[0]) form.cat = cats[0].id;
   if (form.pay !== 'nakit' && !card(form.pay) && !acct(form.pay)) form.pay = 'nakit';
-  if (form.kind === 'gelir' && card(form.pay)) form.pay = 'nakit';
+  if (!card(form.pay)) form.inst = 1;
   const isCard = form.kind === 'gider' && !!card(form.pay);
   const pending = S.tx.filter(t => t.kind === 'gider' && !t.cat).length;
   const accts = S.accts || [];
@@ -258,7 +286,7 @@ function vEkle() {
     <div class="seg"><button class="gider ${form.kind === 'gider' ? 'on' : ''}" data-k="gider">Gider</button><button class="gelir ${form.kind === 'gelir' ? 'on' : ''}" data-k="gelir">Gelir</button></div>
     <input id="amt" class="amount" inputmode="decimal" placeholder="0,00 ₺" value="${esc(form.amount)}" autocomplete="off">
     <div class="lbl">Kategori</div>
-    <div class="chips" id="cats"><button class="chip ${!form.cat ? 'on' : ''}" data-id="">Sonra belirle</button>${cats.map(c => `<button class="chip ${c.id === form.cat ? 'on' : ''}" data-id="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chip add" id="addCat">＋ Yeni</button></div>
+    <div class="chips" id="cats">${form.kind === 'gider' ? `<button class="chip ${!form.cat ? 'on' : ''}" data-id="">Sonra belirle</button>` : ''}${cats.map(c => `<button class="chip ${c.id === form.cat ? 'on' : ''}" data-id="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chip add" id="addCat">＋ Yeni</button></div>
     ${form.kind === 'gider' ? `
     <div class="lbl">Ödeme</div>
     <div class="chips" id="pays"><button class="chip ${form.pay === 'nakit' ? 'on' : ''}" data-id="nakit">Nakit / Banka kartı</button>${S.cards.map(c => `<button class="chip ${c.id === form.pay ? 'on' : ''}" data-id="${c.id}">${esc(c.name)}</button>`).join('')}${accts.map(a => `<button class="chip ${a.id === form.pay ? 'on' : ''}" data-id="${a.id}">${esc(a.name)}</button>`).join('')}<button class="chip add" id="addCard">＋ Kart</button></div>
@@ -289,7 +317,7 @@ function vEkle() {
   }
   if ($('#insts')) {
     $$('#insts .chip').forEach(b => b.onclick = () => setInst(+b.dataset.n));
-    $('#instX').oninput = e => { const n = parseInt(e.target.value); if (n > 0 && n <= 48 && !card(form.pay)) { e.target.value = ''; setInst(n); return; } if (n > 0 && n <= 48) { form.inst = n; $$('#insts .chip').forEach(x => x.classList.remove('on')); preview(); } };
+    $('#instX').onchange = e => { const n = parseInt(e.target.value); if (n > 0 && n <= 48) setInst(n); else { e.target.value = ''; setInst(1); } };
   }
   $('#date').onchange = e => { form.date = e.target.value || today(); preview(); };
   $('#note').oninput = e => form.note = e.target.value;
@@ -306,7 +334,7 @@ function setInst(n) {
   if (n > 1 && !card(form.pay)) {
     if (S.cards.length === 1) { form.pay = S.cards[0].id; toast(`Taksit ${S.cards[0].name} kartına yazıldı`); }
     else if (!S.cards.length) { form.inst = 1; cardSheet(null, id => { if (id) { form.pay = id; form.inst = n; } vEkle(); }); toast('Taksit için önce kartını ekle'); return; }
-    else { openSheet(`<h2>${n} taksit · hangi kartla?</h2><div class="chips">${S.cards.map(c => `<button class="chip" data-k="${c.id}">${esc(c.name)}</button>`).join('')}</div>`, box => $$('[data-k]', box).forEach(b => b.onclick = () => { form.pay = b.dataset.k; closeSheet(); vEkle(); })); return; }
+    else { form.inst = 1; openSheet(`<h2>${n} taksit · hangi kartla?</h2><div class="chips">${S.cards.map(c => `<button class="chip" data-k="${c.id}">${esc(c.name)}</button>`).join('')}</div><button class="btn sec" id="kv">Vazgeç</button>`, box => { $$('[data-k]', box).forEach(b => b.onclick = () => { form.pay = b.dataset.k; form.inst = n; closeSheet(); }); $('#kv', box).onclick = closeSheet; }); return; }
   }
   if (n === 1 && !card(form.pay)) form.inst = 1;
   vEkle();
@@ -334,25 +362,33 @@ function preview() {
 function limitPreview(catId, M, add) {
   const c = cat(catId); if (!c || !c.limit) return '';
   let used = monthCalc(M).byCat[catId] || 0;
+  if (EDIT) { const o = S.tx.find(t => t.id === EDIT); if (o && o.cat === catId && o.kind === 'gider') { const oc = card(o.pay), oM = oc ? ymOf(dueDate(oc, stmtFor(oc, o.date))) : ymOf(o.date); if (oM === M) used -= oc ? o.amount / (o.inst || 1) : o.amount; } }
   const after = used + add, pct = after / c.limit;
   if (pct < 0.8) return '';
   return `<div class="hint warn">${esc(c.name)} limiti (${ymLabel(M)}): ${fmtTL0(after)} / ${fmtTL0(c.limit)} · %${Math.round(pct * 100)}${pct > 1 ? ' — limit aşılıyor' : ''}</div>`;
 }
 function saveTx() {
-  const a = parseAmount(form.amount);
-  if (!(a > 0)) { toast('Tutar gir', true); $('#amt').focus(); return; }
+  if (EDIT && !S.tx.find(t => t.id === EDIT)) EDIT = null;
+  const a = r2(parseAmount(form.amount));
+  if (!(a > 0 && a < 1e12)) { toast('Geçerli bir tutar gir (ör. 1.250,50)', true); $('#amt').focus(); return; }
   const rec = { kind: form.kind, amount: r2(a), date: form.date || today(), cat: form.cat || null, pay: form.kind === 'gelir' && card(form.pay) ? 'nakit' : form.pay, inst: form.kind === 'gider' && card(form.pay) ? (form.inst || 1) : 1, note: form.note.trim() };
-  if (EDIT) { Object.assign(S.tx.find(t => t.id === EDIT), rec); } else S.tx.push(Object.assign({ id: uid() }, rec));
+  if (!EDIT && rec.kind === 'gider' && card(rec.pay)) {
+    const c = card(rec.pay), s0 = stmtFor(c, rec.date);
+    if (dueDate(c, s0) < today() && window.confirm('Bu harcamanın son ödeme tarihi geçmiş ekstreleri var. Onlar zaten ödendi mi? (Tamam: ödenmiş say, İptal: ödenmemiş borç olarak göster)')) rec.paidBefore = today();
+  }
+  if (EDIT) { const o = S.tx.find(t => t.id === EDIT); Object.assign(o, rec); if (o.faiz && (o.cat !== (faizCat() || {}).id || !acct(o.pay))) delete o.faiz; } else S.tx.push(Object.assign({ id: uid() }, rec));
   save();
   let msg = EDIT ? 'Güncellendi' : 'Kaydedildi', warn = false;
   if (rec.kind === 'gider' && rec.cat) {
     const M = !card(rec.pay) ? ymOf(rec.date) : ymOf(dueDate(card(rec.pay), stmtFor(card(rec.pay), rec.date)));
     const lc = limitCheck(rec.cat, M);
-    if (lc && lc.pct >= 1) { msg = `${cat(rec.cat).name} limiti aşıldı: ${fmtTL0(lc.used)} / ${fmtTL0(lc.limit)}`; warn = true; }
+    if (lc && lc.pct > 1.0001) { msg = `${cat(rec.cat).name} limiti aşıldı: ${fmtTL0(lc.used)} / ${fmtTL0(lc.limit)}`; warn = true; }
+    else if (lc && lc.pct >= 0.9999) { msg = `${cat(rec.cat).name} limiti doldu: ${fmtTL0(lc.used)}`; warn = true; }
     else if (lc && lc.pct >= 0.8) { msg = `${cat(rec.cat).name} limitinin %${Math.round(lc.pct * 100)}'i doldu`; warn = true; }
   }
   if (!rec.cat && !warn) msg += ' · kategori sonra belirlenecek';
   toast(msg, warn);
+  if (EDIT && EDIT_FROM) { const back = EDIT_FROM; EDIT_FROM = null; resetForm(); go(back); return; }
   const keep = { pay: form.pay, kind: form.kind, cat: form.cat };
   resetForm(); Object.assign(form, keep, { inst: 1 });
   vEkle();
@@ -382,6 +418,7 @@ function bindRecent() { $$('[data-tx]').forEach(el => el.onclick = () => editTx(
 function editTx(id) {
   const t = S.tx.find(x => x.id === id); if (!t) return;
   if (t.kind === 'transfer' || t.kind === 'odeme') { if (window.confirm(t.kind === 'odeme' ? 'Bu kart ödemesi kaydı silinsin mi?' : 'Bu para yatırma kaydı silinsin mi?')) { S.tx = S.tx.filter(x => x.id !== id); save(); go(TAB); } return; }
+  EDIT_FROM = TAB === 'islemler' ? 'islemler' : null;
   EDIT = id;
   form = { kind: t.kind, cat: t.cat, pay: t.pay, inst: t.inst || 1, date: t.date, note: t.note || '', amount: fmtN(t.amount) };
   go('ekle');
@@ -413,7 +450,7 @@ function vOzet() {
   const items = cardItems();
   const months = Array.from({ length: 6 }, (_, i) => addM(M, i));
   const load = months.map(ym => {
-    const its = items.filter(x => ymOf(dueDate(x.c, x.stmt)) === ym);
+    const its = items.filter(x => x.due === ym);
     return { ym, t: its.filter(x => x.n > 1).reduce((a, x) => a + x.amt, 0), p: its.filter(x => x.n === 1).reduce((a, x) => a + x.amt, 0) };
   });
   const mx = Math.max(1, ...load.map(l => l.t + l.p));
@@ -422,7 +459,7 @@ function vOzet() {
   const trend = Array.from({ length: 6 }, (_, i) => { const ym = addM(M, i - 5), c = monthCalc(ym); return { ym, gelir: c.gelir, gider: c.gider }; });
   const tmx = Math.max(1, ...trend.map(t => Math.max(t.gelir, t.gider)));
   let yearFaiz = 0; for (let ym = M.slice(0, 4) + '-01'; ym <= M; ym = addM(ym, 1)) yearFaiz += monthCalc(ym).faiz;
-  const kmhEst = (S.accts || []).reduce((a, ac) => a + (postedInterest(ac, M) ? 0 : acctInterest(ac, M)), 0);
+  const kmhEst = M > ymOf(today()) ? 0 : r2((S.accts || []).reduce((a, ac) => { const p = postedInterest(ac, M); return a + (p ? Math.max(0, acctInterest(ac, M) - p.amount) : acctInterest(ac, M)); }, 0));
 
   $('#view').innerHTML = `
   <div class="kpis">
@@ -489,7 +526,7 @@ function vOzet() {
 
 /* ---------- İŞLEMLER (ay bazında liste) ---------- */
 function vIslemler() {
-  const arr = S.tx.filter(t => ymOf(t.date) === MONTH).sort((a, b) => b.date.localeCompare(a.date));
+  const arr = S.tx.filter(t => ymOf(t.date) === MONTH).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
   $('#view').innerHTML = `<button class="link" id="back">‹ Diğer</button>
   <div class="box"><h3>${ymLabel(MONTH)} · ${arr.length} kayıt</h3><div class="list">${arr.length ? arr.map(txLine).join('') : '<div class="empty">Bu ay kayıt yok.</div>'}</div></div>
   <div class="mute">Bir kayda dokunarak düzenleyebilir veya silebilirsin. Liste işlem tarihine göredir.</div>`;
@@ -502,13 +539,15 @@ function acctBlock() {
   const cur = ymOf(today());
   return (S.accts || []).map(a => {
     const bal = acctBal(a, today()), est = acctInterest(a, cur), prev = addM(cur, -1), estPrev = acctInterest(a, prev), postedPrev = postedInterest(a, prev);
+    const partialPrev = postedPrev && postedPrev.date < ymd(prev, dim(prev));
+    const fzYm = (!postedPrev && estPrev) || partialPrev ? prev : cur;
     return `<div class="box"><div class="cardhead" style="background:#334155">
       <div class="row"><b style="font-size:17px">${esc(a.name)}</b><button class="btn sm" style="background:rgba(255,255,255,.18);color:#fff" data-ae="${a.id}">Düzenle</button></div>
       <div class="row" style="margin-top:10px"><div><div style="font-size:12px;opacity:.75">Bakiye</div><div class="big" style="color:${bal < 0 ? '#fca5a5' : '#fff'}">${fmtTL(bal)}</div></div>
-      ${a.limit ? `<div style="text-align:right"><div style="font-size:12px;opacity:.75">Kalan ek hesap limiti</div><div style="font-weight:700">${fmtTL0(a.limit + Math.min(0, bal))}</div></div>` : ''}</div></div>
+      ${a.limit ? `<div style="text-align:right"><div style="font-size:12px;opacity:.75">Kalan ek hesap limiti</div><div style="font-weight:700">${a.limit + Math.min(0, bal) < 0 ? '<span style="color:#fca5a5">Limit aşıldı</span>' : fmtTL0(a.limit + Math.min(0, bal))}</div></div>` : ''}</div></div>
       <table class="st"><tr><td>${ymLabel(cur)} işleyen faiz (tahmini)</td><td class="${est ? 'red' : ''}">${fmtTL(est)}</td></tr>
       ${estPrev || postedPrev ? `<tr><td>${ymLabel(prev)} faizi ${postedPrev ? '(kaydedildi)' : '(tahmini)'}</td><td>${fmtTL(postedPrev ? postedPrev.amount : estPrev)}</td></tr>` : ''}</table>
-      <div class="grid2" style="margin-top:10px"><button class="btn sm sec" data-dep="${a.id}">Para yatır</button><button class="btn sm sec" data-fz="${a.id}|${postedPrev || !estPrev ? cur : prev}">Faizi kaydet</button></div>
+      <div class="grid2" style="margin-top:10px"><button class="btn sm sec" data-dep="${a.id}">Para yatır</button><button class="btn sm sec" data-fz="${a.id}|${fzYm}">Faizi kaydet</button></div>
       <div class="mute" style="margin-top:8px">Aylık %${fmtN(a.rate)} + KKDF/BSMV ile hesaplanır. Banka ekstresindeki gerçek faizi “Faizi kaydet”le girersen tahminin yerine o sayılır.</div>
     </div>`;
   }).join('');
@@ -521,7 +560,7 @@ function acctSheet(id) {
     <div><div class="lbl">Aylık faiz %</div><input class="fld" id="hr" inputmode="decimal" value="${fmtN(a.rate)}"></div></div>
     <div class="grid2"><div><div class="lbl">Şu anki bakiye ₺</div><input class="fld" id="ho" inputmode="decimal" placeholder="Eksideysen başına − koy" value="${a.open !== '' ? fmtN(a.open) : ''}"></div>
     <div><div class="lbl">Bakiye tarihi</div><input type="date" class="fld" id="hd" value="${a.openDate || today()}"></div></div>
-    <div class="mute" style="margin-top:6px">Faiz oranını bankanın uygulamasından bak (KMH için yasal üst sınır her ay değişir). Bakiye, bu tarihten sonraki kayıtlarla güncellenir.</div>
+    <div class="mute" style="margin-top:6px">Faiz oranını bankanın uygulamasından bak (KMH için yasal üst sınır her ay değişir). Bakiye, bu tarihte ve sonrasında girdiğin kayıtlarla güncellenir; bakiyeye zaten yansımış harcamaları ayrıca girme.</div>
     <button class="btn" id="hs">Kaydet</button>${id ? '<button class="btn danger" id="hx">Hesabı sil</button>' : ''}`, box => {
     $('#hs', box).onclick = () => {
       const name = $('#hn', box).value.trim(); if (!name) { toast('Ad gir', true); return; }
@@ -532,7 +571,10 @@ function acctSheet(id) {
     };
     if (id) $('#hx', box).onclick = () => {
       if (!window.confirm('Hesap ve ona bağlı tüm kayıtlar silinsin mi?')) return;
-      S.tx = S.tx.filter(t => t.pay !== id); S.accts = S.accts.filter(x => x.id !== id); save(); closeSheet(); vKartlar();
+      S.tx.forEach(t => { if (t.pay === id && t.kind === 'odeme') t.pay = 'nakit'; });
+      S.tx = S.tx.filter(t => t.pay !== id); S.recur = S.recur.filter(r => r.pay !== id); S.accts = S.accts.filter(x => x.id !== id);
+      if (form.pay === id) form.pay = 'nakit';
+      save(); closeSheet(); vKartlar();
     };
   });
 }
@@ -557,7 +599,7 @@ function interestSheet(id, ym) {
     <button class="btn" id="fs">${ex ? 'Güncelle' : 'Faizi kaydet'}</button>`, box => {
     $('#fs', box).onclick = () => {
       const v = parseAmount($('#fa', box).value); if (!(v >= 0)) { toast('Tutar gir', true); return; }
-      const rec = { kind: 'gider', amount: r2(v), date: $('#fd', box).value, cat: faizCat().id, pay: id, inst: 1, note: `${esc(a.name)} faizi ${ymShort(ym)}`, faiz: ym };
+      const rec = { kind: 'gider', amount: r2(v), date: $('#fd', box).value, cat: faizCat().id, pay: id, inst: 1, note: `${a.name} faizi ${ymShort(ym)}`, faiz: ym };
       if (ex) Object.assign(ex, rec); else S.tx.push(Object.assign({ id: uid() }, rec));
       save(); closeSheet(); toast('Faiz kaydedildi'); vKartlar();
     };
@@ -584,7 +626,8 @@ function vKartlar() {
     const prevSum = sum(st(prev)), openSum = sum(st(o));
     const future = items.filter(x => x.c === c && x.stmt > o);
     const debt = cardDebt(c);
-    const pastOpen = [...new Set(items.filter(x => x.c === c && x.stmt < prev && !isPaid(c, x.stmt)).map(x => x.stmt))].sort();
+    const pastAll = [...new Set(items.filter(x => x.c === c && x.stmt < prev).map(x => x.stmt))].filter(ym => !isPaid(c, ym)).sort();
+    const pastOpen = pastAll.slice(-3), pastMore = pastAll.length - pastOpen.length;
     const row = (ym, bold) => { const [cls, lab] = stmtState(c, ym), tot = sum(st(ym)), rem = stmtRemain(c, ym), pa = payAmt(c, ym);
       return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #edf0f4">
         <div>${bold ? `<b>${ymLabel(ym)} ekstresi</b>` : ymLabel(ym)} <span class="tag ${cls}">${lab}</span><div class="s mute">Kesim ${dLabel(cutDate(c, ym))} · Son ödeme ${dLabel(dueDate(c, ym))}${pa ? ` · ödenen ${fmtTL0(pa)}` : ''}</div></div>
@@ -596,6 +639,7 @@ function vKartlar() {
         <div class="row" style="margin-top:10px"><div><div style="font-size:12px;opacity:.75">Toplam borç</div><div class="big">${fmtTL(debt)}</div></div>
         ${c.limit ? `<div style="text-align:right"><div style="font-size:12px;opacity:.75">Kullanılabilir</div><div style="font-weight:700">${fmtTL0(c.limit - debt)}</div></div>` : ''}</div>
       </div>
+      ${pastMore > 0 ? `<button class="link red" data-det="${c.id}">${pastMore} eski ödenmemiş ekstre daha ›</button>` : ''}
       ${pastOpen.map(ym => row(ym, true)).join('')}
       ${prevSum ? row(prev, true) : ''}
       ${row(o, true)}
@@ -623,7 +667,7 @@ function stmtSheet(id, ym) {
     <div class="grid2"><div><div class="lbl" style="margin-top:0">Kesim tarihi</div><input type="date" class="fld" id="sc" value="${cutDate(c, ym)}"></div>
     <div><div class="lbl" style="margin-top:0">Son ödeme</div><input type="date" class="fld" id="sd" value="${dueDate(c, ym)}"></div></div>
     <div class="mute" style="margin-top:6px">${p.cut || p.due ? 'Bu ay için özel tarih girilmiş.' : 'Varsayılan günlerden hesaplandı. Bankanın bildirdiği tarih farklıysa değiştir.'}</div>
-    <div class="row" style="margin-top:12px"><span>Ödendi say (para çıkışı kaydetmeden)<div class="mute">Uygulamayı kullanmaya başlamadan önce ödenmiş ekstreler için</div></span><input type="checkbox" id="sp" ${p.paid === true ? 'checked' : ''} style="width:22px;height:22px;flex:none"></div>
+    ${ym >= openStmt(c) ? '' : `<div class="row" style="margin-top:12px"><span>Ödendi say (para çıkışı kaydetmeden)<div class="mute">Uygulamayı kullanmaya başlamadan önce ödenmiş ekstreler için</div></span><input type="checkbox" id="sp" ${p.paid === true ? 'checked' : ''} style="width:22px;height:22px;flex:none"></div>`}
     <button class="btn sec" id="ss">Tarihleri kaydet</button>
     ${p.cut || p.due ? '<button class="btn sec" id="sr">Varsayılan tarihlere dön</button>' : ''}
     <div class="lbl">Bu ekstredeki hareketler · ${fmtTL(items.reduce((a, x) => a + x.amt, 0))}</div>
@@ -632,8 +676,9 @@ function stmtSheet(id, ym) {
       const cut = $('#sc', box).value, due = $('#sd', box).value;
       if (!cut || !due) { toast('Tarihleri gir', true); return; }
       if (due < cut) { toast('Son ödeme kesimden önce olamaz', true); return; }
+      if (![addM(ym, -1), ym, addM(ym, 1)].includes(ymOf(cut))) { toast(`Kesim tarihi ${ymLabel(ym)} civarında olmalı`, true); return; }
       const defDue = dueDate(Object.assign({}, c, { per: {} }), ym);
-      setPer(c, ym, { cut: cut === ymd(ym, c.cut) ? undefined : cut, due: due === defDue ? undefined : due, paid: $('#sp', box).checked ? true : undefined });
+      setPer(c, ym, { cut: cut === ymd(ym, c.cut) ? undefined : cut, due: due === defDue ? undefined : due, paid: $('#sp', box) && $('#sp', box).checked ? true : undefined });
       save(); closeSheet(); toast('Ekstre güncellendi'); go(TAB);
     };
     if ($('#sr', box)) $('#sr', box).onclick = () => { setPer(c, ym, { cut: undefined, due: undefined }); save(); closeSheet(); go(TAB); };
@@ -643,7 +688,7 @@ function stmtSheet(id, ym) {
 }
 function paySheet(c, ym) {
   const rem = stmtRemain(c, ym), accts = S.accts || [];
-  let from = accts[0] ? accts[0].id : 'nakit';
+  let from = 'nakit';
   openSheet(`<h2>${esc(c.name)} · ${ymLabel(ym)} ödemesi</h2>
     <div class="lbl" style="margin-top:0">Tutar ₺</div><input class="fld" id="pa" inputmode="decimal" value="${fmtN(rem)}">
     <div class="chips" style="margin-top:8px"><button class="chip" data-f="1">Tamamı</button><button class="chip" data-f=".4">%40 (asgari tahmini)</button><button class="chip" data-f=".2">%20</button></div>
@@ -657,8 +702,14 @@ function paySheet(c, ym) {
     $$('[data-f]', box).forEach(b => b.onclick = () => $('#pa', box).value = fmtN(r2(rem * +b.dataset.f)));
     $('#ps', box).onclick = () => {
       const v = parseAmount($('#pa', box).value); if (!(v > 0)) { toast('Tutar gir', true); return; }
-      S.tx.push({ id: uid(), kind: 'odeme', amount: r2(v), date: $('#pd', box).value || today(), cat: null, pay: from, card: c.id, stmt: ym, inst: 1, note: `${c.name} ${ymShort(ym)} ekstresi` });
-      save(); closeSheet(); toast(v >= rem - 0.01 ? 'Ekstre kapandı' : `Kalan ${fmtTL(r2(rem - v))}`); go(TAB);
+      const date = $('#pd', box).value || today(), lim = addM(openStmt(c), 24);
+      let left = r2(v), y = ym, parts = 0;
+      while (left > 0.004) {
+        const rm = stmtRemain(c, y), part = y >= lim ? left : Math.min(left, rm);
+        if (part > 0) { S.tx.push({ id: uid(), kind: 'odeme', amount: r2(part), date, cat: null, pay: from, card: c.id, stmt: y, inst: 1, note: `${c.name} ${ymShort(y)} ekstresi` }); MEMO = null; parts++; }
+        left = r2(left - part); y = addM(y, 1);
+      }
+      save(); closeSheet(); toast(v > rem + 0.01 ? `Ekstre kapandı · fazlası (${fmtTL(r2(v - rem))}) sonraki ekstreye sayıldı` : v >= rem - 0.01 ? 'Ekstre kapandı' : `Kalan ${fmtTL(r2(rem - v))}`); go(TAB);
     };
   });
 }
@@ -695,14 +746,19 @@ function cardSheet(id, done) {
       if (!(cut >= 1 && cut <= 31 && due >= 1 && due <= 31)) { toast('Günler 1–31 arası olmalı', true); return; }
       const limit = parseAmount($('#cl', box).value) || 0;
       let nid = id;
+      if (id && (cut !== c.cut || due !== c.due)) {
+        const o = openStmt(c), its = cardItems().filter(x => x.c === c);
+        const first = its.length ? addM(its.map(x => ymOf(x.tx.date)).sort()[0], -1) : o;
+        for (let y = first; y < o; y = addM(y, 1)) setPer(c, y, { cut: cutDate(c, y), due: dueDate(c, y) });
+      }
       if (id) Object.assign(c, { name, cut, due, limit, color });
       else { nid = uid(); S.cards.push({ id: nid, name, cut, due, limit, color, per: {} }); }
       save(); closeSheet(); toast('Kart kaydedildi'); done && done(nid);
     };
     if (id) $('#cx', box).onclick = () => {
-      const n = S.tx.filter(t => t.pay === id).length;
+      const n = S.tx.filter(t => t.pay === id || t.card === id).length;
       if (!window.confirm(n ? `Bu kartta ${n} kayıt var. Kart silinirse bu kayıtlar da silinir. Emin misin?` : 'Kart silinsin mi?')) return;
-      S.tx = S.tx.filter(t => t.pay !== id); S.recur = S.recur.filter(r => r.pay !== id); S.cards = S.cards.filter(x => x.id !== id);
+      S.tx = S.tx.filter(t => t.pay !== id && t.card !== id); S.recur = S.recur.filter(r => r.pay !== id); S.cards = S.cards.filter(x => x.id !== id);
       if (form.pay === id) form.pay = 'nakit';
       save(); closeSheet(); toast('Kart silindi'); done && done();
     };
@@ -725,24 +781,26 @@ async function fetchPrices(manual) {
 function priceOf(type, side) {
   if (type === 'TL') return 1;
   const p = S.prices && S.prices.items[type];
-  return p ? (side === 'sell' ? p.sell : p.buy) : 0;
+  return p ? (side === 'sell' ? p.sell : p.buy) : null;
 }
 const DIRS = { var: 'Varlığım', borc: 'Borcum', alacak: 'Alacağım' };
 function vBirikim() {
-  const all = S.assets.map(a => { const d = a.dir || 'var', pr = priceOf(a.type, d === 'borc' ? 'sell' : 'buy'); return { a, d, pr, val: a.qty * pr }; });
-  const rows = all.filter(r => r.d === 'var').map(r => Object.assign(r, { pl: r.a.cost ? r.val - r.a.cost : null }));
+  const all = S.assets.map(a => { const d = a.dir || 'var', pr = priceOf(a.type, d === 'borc' ? 'sell' : 'buy'); return { a, d, pr, noPr: pr == null, val: pr == null ? 0 : a.qty * pr }; });
+  const rows = all.filter(r => r.d === 'var').map(r => Object.assign(r, { pl: r.a.cost && !r.noPr ? r.val - r.a.cost : null }));
+  const missing = all.filter(r => r.noPr).map(r => ASSETS[r.a.type].ad);
   const debts = all.filter(r => r.d === 'borc'), recv = all.filter(r => r.d === 'alacak');
   const dTot = debts.reduce((s, r) => s + r.val, 0), rTot = recv.reduce((s, r) => s + r.val, 0);
-  const people = list => { const m = {}; list.forEach(r => { const k = r.a.kisi || '—'; (m[k] = m[k] || []).push(r); }); return m; };
-  const plist = (list, cls) => Object.entries(people(list)).map(([k, rs]) => `<div style="margin-bottom:6px"><div class="row"><b>${esc(k)}</b><b class="${cls}">${fmtTL0(rs.reduce((s, r) => s + r.val, 0))}</b></div>${rs.map(r => `<div class="it" data-as="${r.a.id}" style="padding:6px 0"><div class="l"><div class="s">${fmtN(r.a.qty, 3)} ${ASSETS[r.a.type].birim} ${ASSETS[r.a.type].ad}${r.a.date ? ' · ' + dLabelY(r.a.date) : ''}${r.a.note ? ' · ' + esc(r.a.note) : ''}</div></div><div class="s">${fmtTL0(r.val)} ›</div></div>`).join('')}</div>`).join('');
+  const people = list => { const m = {}, disp = {}; list.forEach(r => { const raw = (r.a.kisi || '—').trim(), k = raw.toLocaleLowerCase('tr'); disp[k] = disp[k] || raw; (m[disp[k]] = m[disp[k]] || []).push(r); }); return m; };
+  const plist = (list, cls) => Object.entries(people(list)).map(([k, rs]) => `<div style="margin-bottom:6px"><div class="row"><b>${esc(k)}</b><b class="${cls}">${fmtTL0(rs.reduce((s, r) => s + r.val, 0))}</b></div>${rs.map(r => `<div class="it" data-as="${r.a.id}" style="padding:6px 0"><div class="l"><div class="s">${fmtN(r.a.qty, 3)} ${ASSETS[r.a.type].birim} ${ASSETS[r.a.type].ad}${r.a.date ? ' · ' + dLabelY(r.a.date) : ''}${r.a.note ? ' · ' + esc(r.a.note) : ''}</div></div><div class="s">${r.noPr ? 'fiyat yok' : fmtTL0(r.val)} ›</div></div>`).join('')}</div>`).join('');
   const total = rows.reduce((s, r) => s + r.val, 0);
-  const cost = rows.filter(r => r.a.cost).reduce((s, r) => s + r.a.cost, 0);
-  const valWithCost = rows.filter(r => r.a.cost).reduce((s, r) => s + r.val, 0);
+  const cost = rows.filter(r => r.a.cost && !r.noPr).reduce((s, r) => s + r.a.cost, 0);
+  const valWithCost = rows.filter(r => r.a.cost && !r.noPr).reduce((s, r) => s + r.val, 0);
   const groups = {};
   rows.forEach(r => { const g = groups[r.a.type] || (groups[r.a.type] = { qty: 0, val: 0 }); g.qty += r.a.qty; g.val += r.val; });
   const pAt = S.prices ? S.prices.at : null;
   $('#view').innerHTML = `
-  <div class="kpis">${dTot || rTot ? `<div class="kpi"><div class="k">Altın/döviz borcum</div><div class="n red">${fmtTL0(dTot)}</div></div><div class="kpi"><div class="k">Alacağım</div><div class="n grn">${fmtTL0(rTot)}</div></div>
+  ${missing.length ? `<div class="hint warn" style="margin:0 0 12px">Fiyatı alınamayan: ${[...new Set(missing)].join(', ')}. Toplamlarda bunlar yok; Yenile'ye bas.</div>` : ''}
+  <div class="kpis">${debts.length || recv.length ? `<div class="kpi"><div class="k">Altın/döviz borcum</div><div class="n red">${fmtTL0(dTot)}</div></div><div class="kpi"><div class="k">Alacağım</div><div class="n grn">${fmtTL0(rTot)}</div></div>
     <div class="kpi" style="grid-column:1/3"><div class="k">Net (birikim + alacak − borç)</div><div class="n">${fmtTL0(total + rTot - dTot)}</div></div>` : ''}<div class="kpi dark" style="grid-column:1/3"><div class="k">Toplam birikim (alış fiyatıyla)</div><div class="n">${fmtTL0(total)}</div>
     ${cost ? `<div style="font-size:13px;margin-top:4px;color:${valWithCost - cost >= 0 ? '#86efac' : '#fca5a5'}">${valWithCost - cost >= 0 ? '+' : ''}${fmtTL0(valWithCost - cost)} (maliyeti girilenlerde)</div>` : ''}</div></div>
   <div class="box"><div class="row"><h3 style="margin:0">Güncel fiyatlar</h3><button class="btn sm sec" id="rf">Yenile</button></div>
@@ -757,7 +815,7 @@ function vBirikim() {
   <div class="box"><h3>Altın / döviz borçlarım</h3>${debts.length ? plist(debts, 'red') : '<div class="empty">Borç yok.</div>'}<button class="btn sm sec" id="nb" style="margin-top:6px">＋ Borç ekle</button>
     <div class="mute" style="margin-top:6px">Borç, kuyumcunun satış fiyatıyla hesaplanır (geri ödemek için alman gereken tutar).</div></div>
   <div class="box"><h3>Alacaklarım</h3>${recv.length ? plist(recv, 'grn') : '<div class="empty">Alacak yok.</div>'}<button class="btn sm sec" id="nal" style="margin-top:6px">＋ Alacak ekle</button></div>
-  ${rows.length ? `<div class="box"><h3>Alım kayıtları</h3><div class="list">${rows.map(r => `<div class="it" data-as="${r.a.id}"><div class="l"><div class="t">${ASSETS[r.a.type].ad} · ${fmtN(r.a.qty, 3)} ${ASSETS[r.a.type].birim}</div><div class="s">${r.a.date ? dLabelY(r.a.date) : ''}${r.a.cost ? ' · maliyet ' + fmtTL0(r.a.cost) : ''}${r.a.note ? ' · ' + esc(r.a.note) : ''}</div></div><div style="text-align:right"><div class="v">${fmtTL0(r.val)}</div>${r.pl != null ? `<div class="${r.pl >= 0 ? 'grn' : 'red'}" style="font-size:12.5px">${r.pl >= 0 ? '+' : ''}${fmtTL0(r.pl)}</div>` : ''}</div></div>`).join('')}</div></div>` : ''}
+  ${rows.length ? `<div class="box"><h3>Alım kayıtları</h3><div class="list">${rows.map(r => `<div class="it" data-as="${r.a.id}"><div class="l"><div class="t">${ASSETS[r.a.type].ad} · ${fmtN(r.a.qty, 3)} ${ASSETS[r.a.type].birim}</div><div class="s">${r.a.date ? dLabelY(r.a.date) : ''}${r.a.cost ? ' · maliyet ' + fmtTL0(r.a.cost) : ''}${r.a.note ? ' · ' + esc(r.a.note) : ''}</div></div><div style="text-align:right"><div class="v">${r.noPr ? 'fiyat yok' : fmtTL0(r.val)}</div>${r.pl != null ? `<div class="${r.pl >= 0 ? 'grn' : 'red'}" style="font-size:12.5px">${r.pl >= 0 ? '+' : ''}${fmtTL0(r.pl)}</div>` : ''}</div></div>`).join('')}</div></div>` : ''}
   <div class="mute">Değer, kuyumcunun senden alış fiyatıyla hesaplanır (bozdurursan eline geçecek yaklaşık tutar).</div>`;
   $('#rf').onclick = () => fetchPrices(true);
   $('#na').onclick = () => assetSheet(null);
@@ -778,7 +836,7 @@ function assetSheet(id, dir0) {
     let type = a.type;
     $$('#at .chip', box).forEach(b => b.onclick = () => { type = b.dataset.k; $$('#at .chip', box).forEach(x => x.classList.toggle('on', x === b)); $('#ab', box).textContent = ASSETS[type].birim; });
     $('#as', box).onclick = () => {
-      const qty = parseAmount($('#aq', box).value);
+      const qty = parseFloat(String($('#aq', box).value).replace(/\s/g, '').replace(',', '.'));
       if (!(qty > 0)) { toast('Miktar gir', true); return; }
       const rec = { type, qty, cost: $('#ac', box) ? (parseAmount($('#ac', box).value) || 0) : 0, date: $('#ad', box).value, note: $('#an', box).value.trim(), dir, kisi: $('#ak', box) ? $('#ak', box).value.trim() : '' };
       if (dir !== 'var' && !rec.kisi) { toast('Kişi adını gir', true); return; }
@@ -800,7 +858,7 @@ function vDiger() {
 function vDuzenli() {
   $('#view').innerHTML = `<button class="link" id="back">‹ Diğer</button>
   <div class="box"><h3>Düzenli ödemeler ve gelirler</h3><div class="list">
-  ${S.recur.length ? S.recur.map(r => `<div class="it" data-r="${r.id}"><div class="l"><div class="t">${esc(r.name)} ${r.active ? '' : '<span class="tag">Durduruldu</span>'}</div><div class="s">Her ayın ${r.day}. günü · ${esc((cat(r.cat) || {}).name || '')} · ${r.pay === 'nakit' ? (r.kind === 'gelir' ? 'Gelir' : 'Nakit') : esc(payName(r.pay))}</div></div><div class="v ${r.kind === 'gelir' ? 'grn' : ''}">${fmtTL(r.amount)}</div></div>`).join('') : '<div class="empty">Henüz yok. Kira, elektrik, su, doğalgaz, internet, telefon, abonelikler, maaş gibi her ay tekrarlananları ekle.</div>'}
+  ${S.recur.length ? S.recur.map(r => `<div class="it" data-r="${r.id}"><div class="l"><div class="t">${esc(r.name)} ${r.active ? '' : '<span class="tag">Durduruldu</span>'}</div><div class="s">Her ayın ${r.day}. günü · ${esc(catName(r.cat))} · ${r.pay === 'nakit' ? (r.kind === 'gelir' ? 'Gelir' : 'Nakit') : esc(payName(r.pay))}</div></div><div class="v ${r.kind === 'gelir' ? 'grn' : ''}">${fmtTL(r.amount)}</div></div>`).join('') : '<div class="empty">Henüz yok. Kira, elektrik, su, doğalgaz, internet, telefon, abonelikler, maaş gibi her ay tekrarlananları ekle.</div>'}
   </div><button class="btn" id="nr">＋ Ekle</button></div>
   <div class="mute">Kayıtlar her ayın belirtilen gününde kendiliğinden işlenir. Fatura tutarı değişirse o ayın kaydını “Tüm işlemler”den düzelt.</div>`;
   $('#back').onclick = () => go('diger');
@@ -828,6 +886,7 @@ function recurSheet(id) {
       $('#rp', box).innerHTML = `<button class="chip ${pay === 'nakit' ? 'on' : ''}" data-id="nakit">Nakit / Banka</button>` + (kind === 'gider' ? S.cards : []).concat(S.accts || []).map(c => `<button class="chip ${c.id === pay ? 'on' : ''}" data-id="${c.id}">${esc(c.name)}</button>`).join('');
       $$('#rp .chip', box).forEach(b => b.onclick = () => { pay = b.dataset.id; draw(); });
     };
+    $('#rn', box).oninput = e => { const v = e.target.value.trim().toLocaleLowerCase('tr'); const m = S.cats.find(c => c.kind === kind && c.name.toLocaleLowerCase('tr') === v); if (m && m.id !== catId) { catId = m.id; draw(); } };
     $$('#rk button', box).forEach(b => b.onclick = () => { kind = b.dataset.k; $$('#rk button', box).forEach(x => x.classList.toggle('on', x === b)); draw(); });
     draw();
     $('#rsv', box).onclick = () => {
@@ -835,7 +894,7 @@ function recurSheet(id) {
       if (!name || !(amount > 0)) { toast('Ad ve tutar gir', true); return; }
       if (!(day >= 1 && day <= 31)) { toast('Gün 1–31 arası olmalı', true); return; }
       const rec = { name, kind, amount: r2(amount), day, cat: catId, pay: kind === 'gelir' && card(pay) ? 'nakit' : pay };
-      if (id) Object.assign(r, rec, { active: $('#rac', box).checked });
+      if (id) { const was = r.active, now = $('#rac', box).checked; Object.assign(r, rec, { active: now }); if (!was && now) r.last = addM(ymOf(today()), -1); }
       else S.recur.push(Object.assign({ id: uid(), active: true, start: $('#rs', box).value || ymOf(today()), last: null }, rec));
       save(); const n = runRecurring(); closeSheet(); toast(n ? `Kaydedildi · ${n} kayıt işlendi` : 'Kaydedildi'); vDuzenli();
     };
@@ -862,7 +921,10 @@ function catSheet(id, kind, done) {
     <button class="btn" id="ks">Kaydet</button>${id ? '<button class="btn danger" id="kx">Sil</button>' : ''}`, box => {
     $('#ks', box).onclick = () => {
       const name = $('#kn', box).value.trim(); if (!name) { toast('Ad gir', true); return; }
-      const limit = $('#kl', box) ? (parseAmount($('#kl', box).value) || 0) : 0;
+      if (S.cats.some(x => x.id !== id && x.kind === c.kind && x.name.toLocaleLowerCase('tr') === name.toLocaleLowerCase('tr'))) { toast('Bu adda kategori zaten var', true); return; }
+      const lv = $('#kl', box) ? $('#kl', box).value.trim() : '';
+      const limit = lv ? parseAmount(lv) : 0;
+      if (lv && !(limit >= 0)) { toast('Limit geçerli bir tutar olmalı', true); return; }
       let nid = id;
       if (id) Object.assign(c, { name, limit }); else { nid = uid(); S.cats.push({ id: nid, name, kind: c.kind, limit }); }
       save(); closeSheet(); done && done(nid);
@@ -905,30 +967,30 @@ async function shareFile(name, data, mime, title) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000); return true;
 }
 function exportCSV() {
-  const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const q = (v, txt) => { v = String(v ?? ''); if (txt && /^[=+\-@]/.test(v)) v = "'" + v; return /[;"\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   const num = n => String(r2(n)).replace('.', ',');
   const TUR = { gider: 'Gider', gelir: 'Gelir', transfer: 'Hesaba yatırma', odeme: 'Kart ödemesi' };
   const head = ['Tarih', 'Tür', 'Kategori', 'Tutar', 'Ödeme / hesap', 'Taksit', 'Aylık taksit', 'İlk ekstre', 'Son ödeme', 'Not'];
   const rows = [...S.tx].sort((a, b) => a.date.localeCompare(b.date)).map(t => {
     const c = card(t.pay) && t.kind === 'gider' ? card(t.pay) : null, s0 = c ? stmtFor(c, t.date) : '';
-    return [t.date, TUR[t.kind] || t.kind, t.kind === 'odeme' ? payName(t.card) : t.cat ? catName(t.cat) : (t.kind === 'gider' ? 'Belirsiz' : ''), num(t.amount), payName(t.pay), t.inst > 1 ? t.inst : '', t.inst > 1 ? num(t.amount / t.inst) : '', s0 ? ymLabel(s0) : (t.stmt ? ymLabel(t.stmt) : ''), c ? dueDate(c, s0) : '', t.note || ''];
+    return [t.date, TUR[t.kind] || t.kind, t.kind === 'odeme' ? payName(t.card) : t.cat ? catName(t.cat) : (t.kind === 'gider' ? 'Belirsiz' : ''), num(t.amount), payName(t.pay), t.inst > 1 ? t.inst : '', t.inst > 1 ? num(Math.floor(Math.round(t.amount * 100) / t.inst) / 100) : '', s0 ? ymLabel(s0) : (t.stmt ? ymLabel(t.stmt) : ''), c ? dueDate(c, s0) : '', t.note || ''];
   });
-  const csv = '\ufeff' + [head, ...rows].map(r => r.map(q).join(';')).join('\r\n');
+  const csv = '\ufeff' + [head, ...rows].map(r => r.map((v, i) => q(v, [2, 4, 9].includes(i))).join(';')).join('\r\n');
   shareFile(`butce-${today()}.csv`, csv, 'text/csv', 'Bütçe kayıtları (Excel)');
 }
 async function exportData() {
   const name = `butce-yedek-${today()}.json`;
-  S.lastBackup = Date.now(); const data = JSON.stringify(S);
+  const old = S.lastBackup; S.lastBackup = Date.now(); const data = JSON.stringify(S);
   if (await shareFile(name, data, 'application/json', 'Yedeği nereye kaydedeyim?')) { save(); toast('Yedek hazır. Drive veya WhatsApp\'ta sakla.'); if (TAB === 'ekle') vEkle(); }
-  else { S.lastBackup = null; }
+  else { S.lastBackup = old; }
 }
 $('#importFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try {
     const d = JSON.parse(await f.text());
-    if (!d || !d.v || !Array.isArray(d.tx) || !Array.isArray(d.cats)) throw new Error('format');
+    if (!d || typeof d !== 'object' || !Array.isArray(d.tx) || !Array.isArray(d.cats) || !Array.isArray(d.cards) || !d.cats.length) throw new Error('format');
     if (!window.confirm(`Yedekte ${d.tx.length} işlem var. Mevcut verilerin yerine geçsin mi?`)) return;
-    S = Object.assign(blank(), d); save(); toast('Yedek geri yüklendi'); go('diger');
+    S = normalize(d); EDIT = null; resetForm(); save(); toast('Yedek geri yüklendi'); go('diger');
   } catch (err) { toast('Bu dosya geçerli bir yedek değil', true); }
 };
 
@@ -951,7 +1013,7 @@ function vAyarlar() {
     if (e.target.checked) {
       const B = PL('NativeBiometric');
       if (!NATIVE() || !B) { toast('Kilit yalnız telefondaki uygulamada çalışır', true); e.target.checked = false; return; }
-      try { await B.verifyIdentity({ reason: 'Kilidi açmak için doğrula', title: 'Bütçe Defteri', useFallback: true }); S.lock = true; save(); toast('Kilit açıldı'); }
+      try { await B.verifyIdentity({ reason: 'Kilidi açmak için doğrula', title: 'Bütçe Defteri', subtitle: 'Kilidi açmak için doğrula', useFallback: true, negativeButtonText: 'Vazgeç' }); S.lock = true; save(); toast('Kilit açıldı'); }
       catch (err) { e.target.checked = false; toast('Doğrulama yapılamadı', true); }
     } else { S.lock = false; save(); }
   };
@@ -975,7 +1037,7 @@ async function notifPerm(ask) {
 }
 let notifAsked = false;
 async function scheduleNotifs(ask) {
-  const L = PL('LocalNotifications'); if (!NATIVE() || !L) return;
+  const L = PL('LocalNotifications'); if (!NATIVE() || !L || locked) return;
   const n = S.notif || { on: true, days: 3 };
   try {
     const pend = await L.getPending();
@@ -1011,10 +1073,14 @@ function widgetSnap() {
     const o = openStmt(c);
     for (let k = -12; k <= 0; k++) {
       const ym = addM(o, k), rem = stmtRemain(c, ym); if (rem < 0.01) continue;
-      dues.push({ n: c.name, d: dueDate(c, ym), a: fmtTL0(rem) });
+      dues.push({ n: c.name, d: dueDate(c, ym), a: fmtTL0(rem), r: rem });
     }
   }
   dues.sort((a, b) => a.d.localeCompare(b.d));
+  const T = today(), late = dues.filter(x => x.d < T), up = dues.filter(x => x.d >= T);
+  const pick = up.slice(0, late.length ? 2 : 3);
+  if (late.length) pick.unshift(late.length === 1 ? late[0] : { n: `${late.length} gecikmiş ekstre`, d: late[0].d, a: fmtTL0(late.reduce((a, x) => a + x.r, 0)) });
+  dues.length = 0; pick.forEach(x => { delete x.r; dues.push(x); });
   const M = ymOf(today()), m = monthCalc(M);
   let top = null;
   S.cats.filter(c => c.kind === 'gider' && c.limit > 0).forEach(c => { const p = (m.byCat[c.id] || 0) / c.limit; if (!top || p > top.p) top = { n: c.name, p }; });
@@ -1034,10 +1100,12 @@ async function unlock() {
   let ov = $('#lockov');
   if (!ov) { ov = document.createElement('div'); ov.id = 'lockov'; ov.innerHTML = `<div style="text-align:center"><div style="font-size:42px">🔒</div><div style="font-size:18px;font-weight:700;margin:10px 0 18px">Bütçe Defteri kilitli</div><button class="btn" id="ulb" style="width:220px">Kilidi aç</button></div>`; document.body.appendChild(ov); }
   ov.hidden = false;
-  const tryIt = async () => { try { await B.verifyIdentity({ reason: 'Bütçe Defteri', title: 'Kilidi aç', useFallback: true }); ov.hidden = true; locked = false; } catch (e) { } };
+  const tryIt = async () => { try { await B.verifyIdentity({ reason: 'Bütçe Defteri', title: 'Kilidi aç', subtitle: 'Bütçe Defteri', useFallback: true, negativeButtonText: 'Vazgeç' }); ov.hidden = true; locked = false; pausedAt = Date.now(); scheduleNotifs(); } catch (e) { } };
   $('#ulb').onclick = tryIt; tryIt();
 }
+let lastR = { u: '', t: 0 };
 function route(url) {
+  if (!url || (url === lastR.u && Date.now() - lastR.t < 3000)) return; lastR = { u: url, t: Date.now() };
   const m = String(url || '').match(/butcedefteri:\/\/(\w+)/); if (!m) return;
   const t = m[1]; if (t === 'ekle') { resetForm(); go('ekle'); setTimeout(() => $('#amt') && $('#amt').focus(), 350); }
   else if (['ozet', 'kartlar', 'birikim'].includes(t)) go(t);
@@ -1047,6 +1115,7 @@ function route(url) {
 function setupNative() {
   const C = window.Capacitor; if (!C || !C.Plugins || !C.Plugins.App) return;
   C.Plugins.App.addListener('backButton', () => {
+    if (locked) return C.Plugins.App.minimizeApp();
     if (!$('#sheet').hidden) return closeSheet();
     if (['islemler', 'duzenli', 'kategoriler', 'yedek', 'ayarlar'].includes(TAB)) return go('diger');
     if (TAB !== 'ekle') { resetForm(); return go('ekle'); }
@@ -1062,7 +1131,7 @@ function setupNative() {
 runRecurring();
 setupNative();
 unlock();
-setTimeout(scheduleNotifs, 2500);
+setTimeout(() => { if (!locked) scheduleNotifs(); }, 2500);
 setTimeout(pushWidget, 1200);
 go('ekle');
 if (!S.prices || Date.now() - S.prices.got > 30 * 60 * 1000) fetchPrices(false);

@@ -19,6 +19,11 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: npm ci
+      - name: Biyometrik eklenti düzeltmesi (Android 9-10 çökmesi)
+        run: |
+          F=node_modules/@capgo/capacitor-native-biometric/android/src/main/java/ee/forgr/biometric/AuthActivity.java
+          sed -i 's/int authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG;/int authenticators = (useFallback \&\& Build.VERSION.SDK_INT < 30) ? BiometricManager.Authenticators.BIOMETRIC_WEAK : BiometricManager.Authenticators.BIOMETRIC_STRONG;/' $F
+          grep -q "BIOMETRIC_WEAK : BiometricManager" $F
       - run: npx cap add android
       - name: Uygulama ikonu
         run: npx @capacitor/assets generate --android --iconBackgroundColor '#0f1b2d' --iconBackgroundColorDark '#0f1b2d' || echo "ikon üretilemedi, varsayılan kullanılacak"
@@ -32,8 +37,8 @@ jobs:
         run: mkdir -p ~/.android && cp keystore/debug.keystore ~/.android/debug.keystore
       - name: Derle
         working-directory: android
-        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
-      - run: cp android/app/build/outputs/apk/debug/app-debug.apk ButceDefteri.apk
+        run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+      - run: cp android/app/build/outputs/apk/release/app-release.apk ButceDefteri.apk
       - name: İmza kontrolü
         run: |
           keytool -printcert -jarfile ButceDefteri.apk | grep SHA256: | head -1 | tee sig.txt
