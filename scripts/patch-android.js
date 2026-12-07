@@ -325,7 +325,7 @@ public class MonthWidget extends AppWidgetProvider {
             v.setOnClickPendingIntent(R.id.w_m_add, WidgetUtil.open(ctx, "ekle", 302));
             v.setTextViewText(R.id.w_m_title, m.optString("l", "Bu ay"));
             v.setTextViewText(R.id.w_m_spent, stale ? "—" : m.optString("g", "—"));
-            v.setTextViewText(R.id.w_m_line, stale ? "Güncellemek için uygulamayı aç" : "Gelir " + m.optString("i", "—") + "  ·  Kalan " + m.optString("k", "—"));
+            v.setTextViewText(R.id.w_m_line, stale ? "Güncellemek için uygulamayı aç" : "Gelir " + m.optString("i", "—") + "  ·  Ay sonu " + m.optString("k", "—"));
             v.setTextColor(R.id.w_m_line, Color.parseColor(m.optBoolean("neg") ? "#fca5a5" : "#cbd5e1"));
             String lim = stale ? "" : m.optString("lim", "");
             v.setViewVisibility(R.id.w_m_lim, lim.isEmpty() ? View.GONE : View.VISIBLE);
