@@ -38,3 +38,21 @@ m = m.slice(0, actEnd) + `
         ` + m.slice(actEnd);
 fs.writeFileSync(mf, m);
 console.log('android yaması uygulandı');
+
+// Her derlemede aynı imza: repo'daki anahtarı açıkça kullan (yoksa runner her seferinde yeni anahtar üretiyor ve güncelleme kurulmuyor)
+const bg = 'android/app/build.gradle';
+let g = fs.readFileSync(bg, 'utf8');
+g = g.replace(/android\s*\{/, `android {
+    signingConfigs {
+        fixed {
+            storeFile file("../../keystore/debug.keystore")
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
+    }
+    buildTypes {
+        debug { signingConfig signingConfigs.fixed }
+    }`);
+fs.writeFileSync(bg, g);
+console.log('imza ayarı eklendi');

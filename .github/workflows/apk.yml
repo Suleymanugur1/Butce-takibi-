@@ -34,6 +34,10 @@ jobs:
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
       - run: cp android/app/build/outputs/apk/debug/app-debug.apk ButceDefteri.apk
+      - name: İmza kontrolü
+        run: |
+          keytool -printcert -jarfile ButceDefteri.apk | grep SHA256: | head -1 | tee sig.txt
+          grep -q "45:58:EB:7B:58:2F:9F:AF" sig.txt
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.${{ github.run_number }}
