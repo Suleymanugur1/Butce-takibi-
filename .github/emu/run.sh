@@ -240,21 +240,21 @@ adb shell input swipe $((SW/2)) $((SH/2)) $((SW/2)) $((SH/2)) 1600; sleep 2; sho
 P=$(uifind text '^Widgets$|^Araçlar$')
 if [ -n "$P" ]; then
   adb shell input tap $P; sleep 3; shot 16b_widget_listesi
-  P2=$(uifind text 'search|ara')
-  [ -n "$P2" ] && { adb shell input tap $P2; sleep 1; typetext "Defteri"; sleep 2; adb shell input keyevent 111; sleep 1; }
-  shot 16c_widget_arama
+  P4=$(uifind text '^Bütçe Defteri$')
+  for k in 1 2 3 4; do [ -n "$P4" ] && break; adb shell input swipe $((SW/2)) $((SH*3/4)) $((SW/2)) $((SH/3)) 400; sleep 1.5; P4=$(uifind text '^Bütçe Defteri$'); done
+  [ -n "$P4" ] && { adb shell input tap $P4; sleep 2.5; }
+  shot 16c_widget_genisletildi
   P3=$(uifind text '^Bu ay$')
-  if [ -z "$P3" ]; then P4=$(uifind text 'Bütçe Defteri|Defteri'); [ -n "$P4" ] && { adb shell input tap $P4; sleep 2; P3=$(uifind text '^Bu ay$'); }; fi
   if [ -n "$P3" ]; then
     set -- $P3
-    adb shell input draganddrop $1 $(( $2 - 120 )) $((SW/2)) $((SH/3)) 2500 || adb shell input swipe $1 $(( $2 - 120 )) $((SW/2)) $((SH/3)) 2500
+    adb shell input draganddrop $1 $(( $2 - 200 )) $((SW/2)) $((SH/3)) 3000 || adb shell input swipe $1 $(( $2 - 200 )) $((SW/2)) $((SH/3)) 3000
     sleep 4; uifind text 'ADD|Ekle' >/dev/null && { P5=$(uifind text '^ADD$|^Ekle$'); [ -n "$P5" ] && adb shell input tap $P5; sleep 3; }
   fi
 fi
 adb shell input keyevent 4; sleep 1
 shot 16d_ana_ekran_widget
 ash dumpsys appwidget > "$OUT/dumpsys_appwidget_sonra.txt"
-if grep -A4 "Widgets:" "$OUT/dumpsys_appwidget_sonra.txt" | grep -q "MonthWidget"; then res PASS "5d-launcher-widget" "ana ekrana 'Bu ay' eklendi (dumpsys appwidget Widgets: MonthWidget), ekran 16d"; else res SKIP "5d-launcher-widget" "launcher otomasyonuyla eklenemedi (ekranlar 16a-16d)"; fi
+if sed -n '/^ *Widgets:/,/^ *Hosts:/p' "$OUT/dumpsys_appwidget_sonra.txt" | grep -q "MonthWidget"; then res PASS "5d-launcher-widget" "ana ekrana 'Bu ay' eklendi (dumpsys appwidget Widgets: MonthWidget), ekran 16d"; else res SKIP "5d-launcher-widget" "launcher otomasyonuyla eklenemedi (ekranlar 16a-16d)"; fi
 
 # ---------------------------------------------------------------- 8. fiyatlar
 log "== T8 fiyatlar"
