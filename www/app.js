@@ -59,7 +59,7 @@ function blank() {
   return {
     v: 1,
     cats: DEF_CATS.map(([name, kind]) => ({ id: uid(), name, kind, limit: 0 })),
-    cards: [], accts: [], tx: [], recur: [], assets: [], prices: null
+    cards: [], accts: [], tx: [], recur: [], assets: [], prices: null, goal: null
   };
 }
 function normalize(d) {
@@ -193,13 +193,13 @@ function openStmt(c) { return stmtFor(c, today()); }
 
 /* ---------- düzenli ödemeler: açılışta bu aya kadar olanları üretir ---------- */
 function runRecurring() {
-  const cur = ymOf(today()); let made = 0;
+  const cur = ymOf(today()); let made = 0, fixed = false;
   for (const r of S.recur) {
     if (!r.active) continue;
     let ym = r.last ? addM(r.last, 1) : r.start;
     while (ym <= cur) {
       const date = ymd(ym, r.day);
-      if (S.tx.some(t => t.recur === r.id && ymOf(t.date) === ym)) { r.last = ym; ym = addM(ym, 1); made += 0; continue; }
+      if (S.tx.some(t => t.recur === r.id && ymOf(t.date) === ym)) { r.last = ym; ym = addM(ym, 1); fixed = true; continue; }
       if (ym < cur || date <= today()) {
         S.tx.push({ id: uid(), kind: r.kind, amount: r.amount, date, cat: r.cat, pay: r.pay, inst: 1, note: r.name, recur: r.id });
         r.last = ym; made++;
@@ -207,7 +207,7 @@ function runRecurring() {
       ym = addM(ym, 1);
     }
   }
-  if (made) save();
+  if (made || fixed) save();
   return made;
 }
 
