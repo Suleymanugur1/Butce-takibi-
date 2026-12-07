@@ -181,7 +181,16 @@ function monthCalc(M) {
   kartIt.forEach(x => byCat[x.tx.cat || ''] = (byCat[x.tx.cat || ''] || 0) + x.amt);
   const fc = S.cats.find(x => x.name === 'Faiz' && x.kind === 'gider');
   const faiz = fc ? (byCat[fc.id] || 0) : 0;
-  return { gelir, nakit, kart, kartTaksit, gider: nakit + kart, byCat, kartIt, faiz };
+  // Nakit akışı: kart ödemesi yapıldığı ay cepten çıkar. Henüz ödenmemiş (son ödemesi bu ay ya da geçmiş) ekstreler ayrıca "bekleyen".
+  const odenen = S.tx.filter(t => t.kind === 'odeme' && ymOf(t.date) === M).reduce((a, t) => a + t.amount, 0);
+  let bekleyen = 0;
+  if (M >= ymOf(today())) for (const c of S.cards) {
+    const sts = new Set(items.filter(x => x.c === c).map(x => x.stmt));
+    for (const ym of sts) { const dm = ymOf(dueDate(c, ym)); if (dm <= M && (dm === M || M === ymOf(today()))) bekleyen += stmtRemain(c, ym); }
+  }
+  bekleyen = r2(bekleyen);
+  const gider = nakit + odenen;
+  return { gelir, nakit, kart, kartTaksit, odenen, bekleyen, gider, kalan: gelir - gider, kalanSonra: gelir - gider - bekleyen, byCat, kartIt, faiz };
 }
 // Ödenmemiş tüm kart borcu
 function debtCalc() {
@@ -395,7 +404,7 @@ function donut(parts) {
 }
 function vOzet() {
   const M = MONTH, m = monthCalc(M), debt = debtCalc();
-  const kalan = m.gelir - m.gider;
+  const kalan = m.kalan;
   const parts = Object.entries(m.byCat).map(([id, v]) => ({ id, v, name: catName(id) })).sort((a, b) => b.v - a.v);
   const top = parts.slice(0, 7), rest = parts.slice(7).reduce((a, p) => a + p.v, 0);
   if (rest) top.push({ id: 'x', v: rest, name: 'Diğerleri' });
@@ -418,10 +427,11 @@ function vOzet() {
   $('#view').innerHTML = `
   <div class="kpis">
     <div class="kpi"><div class="k">Gelir</div><div class="n grn">${fmtTL0(m.gelir)}</div></div>
-    <div class="kpi"><div class="k">Gider</div><div class="n red">${fmtTL0(m.gider)}</div></div>
+    <div class="kpi"><div class="k">Cepten çıkan</div><div class="n red">${fmtTL0(m.gider)}</div></div>
     <div class="kpi"><div class="k">Nakit / hesap gider</div><div class="n">${fmtTL0(m.nakit)}</div></div>
-    <div class="kpi"><div class="k">Kart ödemesi (bu ay)</div><div class="n">${fmtTL0(m.kart)}</div></div>
-    <div class="kpi dark" style="grid-column:1/3"><div class="k">Kalan (gelir − gider)</div><div class="n">${fmtTL0(kalan)}</div></div>
+    <div class="kpi"><div class="k">Yapılan kart ödemesi</div><div class="n">${fmtTL0(m.odenen)}</div></div>
+    <div class="kpi dark" style="grid-column:1/3"><div class="k">Kalan (gelir − cepten çıkan)</div><div class="n">${fmtTL0(kalan)}</div>
+      ${m.bekleyen ? `<div style="font-size:13px;margin-top:6px;color:#fcd34d">Ödenmemiş kart borcu ${fmtTL0(m.bekleyen)} · ödeyince kalan <b>${fmtTL0(m.kalanSonra)}</b></div>` : ''}</div>
   </div>
   <div class="box"><h3>Ödenen faiz</h3>
     <table class="st">
@@ -438,7 +448,7 @@ function vOzet() {
     <div class="bar"><i style="width:${pctT}%;background:var(--navy)"></i></div>
     <div class="mute" style="margin-top:6px">${fmtTL0(debt.taksit)} taksitli · ${fmtTL0(debt.total - debt.taksit)} tek çekim</div>
     <table class="st" style="margin-top:10px">
-      <tr><td>${ymLabel(M)} ödenecek ekstreler</td><td>${fmtTL(m.kart)}</td></tr>
+      <tr><td>Son ödemesi ${ymLabel(M)} olan ekstreler</td><td>${fmtTL(m.kart)}</td></tr>
       <tr><td>…bunun taksitli kısmı</td><td>${fmtTL(m.kartTaksit)} (%${pctM})</td></tr>
       ${S.cards.map(c => { const v = m.kartIt.filter(x => x.c === c).reduce((a, x) => a + x.amt, 0); return v ? `<tr><td>${esc(c.name)}</td><td>${fmtTL(v)}</td></tr>` : ''; }).join('')}
     </table>
@@ -474,7 +484,7 @@ function vOzet() {
     const u = m.byCat[c.id] || 0, p = u / c.limit;
     return `<div style="margin-bottom:10px"><div class="row"><span>${esc(c.name)}</span><span class="${p >= 1 ? 'red' : p >= .8 ? 'amb' : 'mute'}">${fmtTL0(u)} / ${fmtTL0(c.limit)}</span></div><div class="bar"><i class="${p >= 1 ? 'x' : p >= .8 ? 'w' : ''}" style="width:${Math.min(100, p * 100)}%"></i></div></div>`;
   }).join('')}</div>` : ''}
-  <div class="mute" style="padding:0 4px">Kart harcamaları son ödeme tarihinin olduğu aya yazılır; nakit harcamalar yapıldığı aya.</div>`;
+  <div class="mute" style="padding:0 4px">Kalan, gerçekten cebinden çıkanla hesaplanır: nakit/hesap harcamaları ve yaptığın kart ödemeleri. Kart harcamaları kategori dağılımında ve limitlerde son ödeme ayına yazılır.</div>`;
 }
 
 /* ---------- İŞLEMLER (ay bazında liste) ---------- */
@@ -1008,7 +1018,7 @@ function widgetSnap() {
   const M = ymOf(today()), m = monthCalc(M);
   let top = null;
   S.cats.filter(c => c.kind === 'gider' && c.limit > 0).forEach(c => { const p = (m.byCat[c.id] || 0) / c.limit; if (!top || p > top.p) top = { n: c.name, p }; });
-  return { dues: dues.slice(0, 3), m: { l: ymLabel(M), g: fmtTL0(m.gider), i: fmtTL0(m.gelir), k: fmtTL0(m.gelir - m.gider), neg: m.gelir - m.gider < 0,
+  return { dues: dues.slice(0, 3), m: { l: ymLabel(M), g: fmtTL0(m.gider), i: fmtTL0(m.gelir), k: fmtTL0(m.kalan), neg: m.kalan < 0,
     lim: top ? `${top.n} limiti %${Math.round(top.p * 100)}` : '', limOver: !!top && top.p >= 1, limWarn: !!top && top.p >= 0.8 } };
 }
 function pushWidget() {
