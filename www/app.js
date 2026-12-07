@@ -515,6 +515,92 @@ function donut(parts) {
   }).join('');
   return `<svg viewBox="0 0 140 140" width="140" height="140">${segs}</svg>`;
 }
+/* ---------- Harcama dağılımı (dönem seçmeli pasta) ---------- */
+let PIE_P = 'ay', PIE_FROM = null, PIE_TO = null;
+function pieRange(M) {
+  if (PIE_P === '3ay') return [addM(M, -2), M];
+  if (PIE_P === 'yil') return [M.slice(0, 4) + '-01', M];
+  if (PIE_P === 'ozel' && PIE_FROM && PIE_TO) return PIE_FROM <= PIE_TO ? [PIE_FROM, PIE_TO] : [PIE_TO, PIE_FROM];
+  return [M, M];
+}
+function spendByCat(from, to) {
+  const by = {};
+  for (const t of S.tx) { if (t.kind !== 'gider') continue; const ym = ymOf(t.date); if (ym < from || ym > to) continue; const k = t.cat || ''; by[k] = (by[k] || 0) + t.amount; }
+  return Object.entries(by).map(([id, v]) => ({ id, v, name: catName(id) })).sort((a, b) => b.v - a.v);
+}
+function pieBox(M) {
+  const [from, to] = pieRange(M), parts = spendByCat(from, to), tot = parts.reduce((a, p) => a + p.v, 0);
+  const top = parts.slice(0, 8), rest = parts.slice(8).reduce((a, p) => a + p.v, 0);
+  if (rest) top.push({ id: '_', v: rest, name: 'Diğerleri' });
+  const nM = (+to.slice(0, 4) - +from.slice(0, 4)) * 12 + (+to.slice(5) - +from.slice(5)) + 1;
+  const lab = from === to ? ymLabel(from) : `${ymShort(from)} ${from.slice(0, 4)} – ${ymShort(to)} ${to.slice(0, 4)}`;
+  return `<div class="box"><h3>Harcama dağılımı</h3>
+    <div class="chips" id="pieP">${[['ay', 'Bu ay'], ['3ay', 'Son 3 ay'], ['yil', 'Bu yıl'], ['ozel', 'Özel']].map(([k, l]) => `<button class="chip ${PIE_P === k ? 'on' : ''}" data-p="${k}">${l}</button>`).join('')}</div>
+    ${PIE_P === 'ozel' ? `<div class="grid2" style="margin-top:8px"><input type="month" class="fld" id="pfF" value="${PIE_FROM || addM(M, -5)}"><input type="month" class="fld" id="pfT" value="${PIE_TO || M}"></div>` : ''}
+    <div class="mute" style="margin:8px 0">${lab} · toplam ${fmtTL0(tot)}${nM > 1 ? ` · aylık ort. ${fmtTL0(tot / nM)}` : ''}</div>
+    ${top.length ? `<div style="display:flex;justify-content:center">${donut(top)}</div>
+    <table class="st" style="margin-top:8px">${top.map((p, i) => `<tr ${p.id !== '_' ? `data-cd="${p.id}"` : ''}><td><i style="display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;background:${PALETTE[i % PALETTE.length]}"></i>${esc(p.name)} <span class="mute">%${Math.round(p.v / tot * 100)}</span></td><td>${fmtTL0(p.v)}${p.id !== '_' ? ' ›' : ''}</td></tr>`).join('')}</table>
+    <div class="mute" style="margin-top:6px">Alışveriş tarihine ve tam tutara göre (taksitler bölünmeden). Kategoriye dokununca ayrıntısı açılır.</div>` : '<div class="empty">Bu dönemde gider yok.</div>'}
+  </div>`;
+}
+function bindPie() {
+  $$('#pieP .chip').forEach(b => b.onclick = () => { PIE_P = b.dataset.p; vOzet(); });
+  if ($('#pfF')) { const upd = () => { PIE_FROM = $('#pfF').value || null; PIE_TO = $('#pfT').value || null; vOzet(); }; $('#pfF').onchange = upd; $('#pfT').onchange = upd; if (!PIE_FROM) { PIE_FROM = $('#pfF').value; PIE_TO = $('#pfT').value; } }
+  $$('[data-cd]').forEach(el => el.onclick = () => catDetail(el.dataset.cd));
+}
+function catDetail(id) {
+  const M = MONTH, months = Array.from({ length: 12 }, (_, i) => addM(M, i - 11));
+  const txs = S.tx.filter(t => t.kind === 'gider' && (t.cat || '') === id);
+  const vals = months.map(ym => txs.filter(t => ymOf(t.date) === ym).reduce((a, t) => a + t.amount, 0));
+  const mx = Math.max(1, ...vals), nz = vals.filter(v => v > 0), avg = nz.length ? vals.reduce((a, v) => a + v, 0) / 12 : 0;
+  const c = cat(id), lim = c && c.limit;
+  const [from, to] = pieRange(M);
+  const list = txs.filter(t => ymOf(t.date) >= from && ymOf(t.date) <= to).sort((a, b) => b.date.localeCompare(a.date));
+  const limY = lim ? 100 - lim / mx * 80 : null;
+  openSheet(`<h2>${esc(catName(id))}</h2>
+    <div class="row"><div><div class="mute">Son 12 ay ortalaması</div><b>${fmtTL0(avg)} / ay</b></div><div style="text-align:right"><div class="mute">${ymLabel(M)}</div><b>${fmtTL0(vals[11])}</b></div></div>
+    <svg viewBox="0 0 300 120" width="100%" height="120" style="margin-top:8px">
+      ${vals.map((v, i) => { const x = 6 + i * 24.5, h = v / mx * 80; return `<rect x="${x}" y="${100 - h}" width="18" height="${h}" fill="${i === 11 ? '#0b6e4f' : '#9aa7b8'}" rx="2"/><text x="${x + 9}" y="113" font-size="8" text-anchor="middle" fill="#5b6576">${ymShort(months[i])}</text>`; }).join('')}
+      ${limY !== null && limY > 10 ? `<line x1="0" x2="300" y1="${limY}" y2="${limY}" stroke="#b42318" stroke-dasharray="4 3"/><text x="298" y="${limY - 3}" font-size="8" text-anchor="end" fill="#b42318">limit ${fmtTL0(lim)}</text>` : ''}
+    </svg>
+    <div class="lbl">Seçili dönemdeki harcamalar (${list.length})</div>
+    <div class="list">${list.length ? list.map(txLine).join('') : '<div class="empty">Kayıt yok.</div>'}</div>`, box => $$('[data-tx]', box).forEach(el => el.onclick = () => { closeSheet(); editTx(el.dataset.tx); }));
+}
+/* ---------- Borç erime ---------- */
+function erimeBox() {
+  if (!S.cards.length) return '';
+  idx();
+  const unpaid = [];
+  for (const c of S.cards) for (const ym of new Set(cardItems().filter(x => x.c === c).map(x => x.stmt))) { const r = stmtRemain(c, ym); if (r > 0.004) unpaid.push({ c, ym, r, due: ymOf(dueDate(c, ym)) }); }
+  const total = unpaid.reduce((a, u) => a + u.r, 0);
+  if (total < 0.01) return `<div class="box"><h3>Borç ne zaman biter?</h3><div class="empty">Ödenmemiş kart borcu yok ✓</div></div>`;
+  const cur = ymOf(today()), lastDue = unpaid.map(u => u.due).sort().pop();
+  const start = unpaid.map(u => u.due).sort()[0] < cur ? unpaid.map(u => u.due).sort()[0] : cur;
+  const months = []; for (let y = start; y <= lastDue && months.length < 36; y = addM(y, 1)) months.push(y);
+  const pts = months.map(y => ({ y, d: total - unpaid.filter(u => u.due <= y).reduce((a, u) => a + u.r, 0) }));
+  const W = 300, H = 120, n = pts.length, mx = total;
+  const X = i => 10 + (n > 1 ? i * (W - 20) / (n - 1) : (W - 20) / 2), Yv = v => 100 - v / mx * 85;
+  const line = [`10,${Yv(total)}`].concat(pts.map((p, i) => `${X(i)},${Yv(p.d)}`)).join(' ');
+  const step = Math.max(1, Math.ceil(n / 6));
+  const perCard = S.cards.map(c => {
+    const us = unpaid.filter(u => u.c === c); if (!us.length) return null;
+    const o = openStmt(c), running = S.tx.filter(t => t.pay === c.id && t.kind === 'gider' && t.inst > 1).map(t => cardItems().filter(x => x.tx === t && x.stmt >= o).length).filter(k => k > 0);
+    return { c, rem: us.reduce((a, u) => a + u.r, 0), left: running.length ? Math.max(...running) : 0, last: us.map(u => u.due).sort().pop() };
+  }).filter(Boolean);
+  return `<div class="box"><h3>Borç ne zaman biter?</h3>
+    <div class="mute">Yeni harcama yapmazsan ve ekstreleri tam ödersen toplam kart borcun:</div>
+    <svg viewBox="0 0 ${W} ${H + 8}" width="100%" height="${H + 8}" style="margin-top:6px">
+      <polygon points="10,100 ${line} ${X(n - 1)},100" fill="#0f1b2d" opacity=".08"/>
+      <polyline points="${line}" fill="none" stroke="#0f1b2d" stroke-width="2"/>
+      ${pts.map((p, i) => (i % step === 0 && (n - 1 - i >= step / 2 || i === n - 1)) || i === n - 1 ? `<circle cx="${X(i)}" cy="${Yv(p.d)}" r="2.5" fill="#0f1b2d"/><text x="${X(i)}" y="116" font-size="9" text-anchor="middle" fill="#5b6576">${ymShort(p.y)}${p.y.slice(0, 4) !== cur.slice(0, 4) ? ' ' + p.y.slice(2, 4) : ''}</text>` : '').join('')}
+      <text x="12" y="${Yv(total) - 4}" font-size="9" fill="#111827">${fmtTL0(total)}</text>
+    </svg>
+    <div style="margin-top:4px">Borç <b>${ymLabel(lastDue)}</b> son ödemesiyle sıfırlanıyor.</div>
+    <table class="st" style="margin-top:8px"><tr><td class="mute">Kart</td><td class="mute" style="text-align:right">Kalan · taksit · bitiş</td></tr>
+      ${perCard.map(p => `<tr><td>${esc(p.c.name)}</td><td>${fmtTL0(p.rem)} · ${p.left ? p.left + ' ay' : 'tek çekim'} · ${ymShort(p.last)} ${p.last.slice(2, 4)}</td></tr>`).join('')}
+    </table>
+  </div>`;
+}
 function vOzet() {
   const M = MONTH, m = monthCalc(M), debt = debtCalc();
   const kalan = m.kalan;
@@ -537,7 +623,7 @@ function vOzet() {
   let yearFaiz = 0; for (let ym = M.slice(0, 4) + '-01'; ym <= M; ym = addM(ym, 1)) yearFaiz += monthCalc(ym).faiz;
   const kmhEst = M > ymOf(today()) ? 0 : r2((S.accts || []).reduce((a, ac) => { const p = postedInterest(ac, M); return a + (p ? Math.max(0, acctInterest(ac, M) - p.amount) : acctInterest(ac, M)); }, 0));
 
-  setTimeout(() => { if ($('#goalBtn')) $('#goalBtn').onclick = goalSheet; });
+  setTimeout(() => { if ($('#goalBtn')) $('#goalBtn').onclick = goalSheet; bindPie(); });
   $('#view').innerHTML = `
   <div class="kpis">
     <div class="kpi"><div class="k">Gelir</div><div class="n grn">${fmtTL0(m.gelir)}</div></div>
@@ -601,9 +687,8 @@ function vOzet() {
     <div class="legend"><span><i style="background:#0f1b2d"></i>Taksitler</span><span><i style="background:#9aa7b8"></i>Tek çekim</span><span>b = bin ₺</span></div>
   </div>
 
-  <div class="box"><h3>Kategoriler</h3>
-    ${top.length ? `<div class="row" style="align-items:center">${donut(top)}<div class="legend" style="flex-direction:column;gap:5px">${top.map((p, i) => `<span><i style="background:${PALETTE[i % PALETTE.length]}"></i>${esc(p.name)} · ${fmtTL0(p.v)}</span>`).join('')}</div></div>` : '<div class="empty">Bu ay gider yok.</div>'}
-  </div>
+  ${pieBox(M)}
+  ${erimeBox()}
 
   ${limited.length ? `<div class="box"><h3>Bütçe limitleri</h3>${limited.map(c => {
     const u = m.byCat[c.id] || 0, p = u / c.limit;
