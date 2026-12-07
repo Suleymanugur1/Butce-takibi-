@@ -14,7 +14,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
@@ -23,6 +23,7 @@ jobs:
       - name: Uygulama ikonu
         run: npx @capacitor/assets generate --android --iconBackgroundColor '#0f1b2d' --iconBackgroundColorDark '#0f1b2d' || echo "ikon üretilemedi, varsayılan kullanılacak"
       - run: npx cap sync android
+      - run: node scripts/patch-android.js
       - name: Sürüm numarası
         run: |
           sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/" android/app/build.gradle
