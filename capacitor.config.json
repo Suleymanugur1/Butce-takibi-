@@ -1,0 +1,7 @@
+{
+  "appId": "com.suleymanugur.butcedefteri",
+  "appName": "Bütçe Defteri",
+  "webDir": "www",
+  "android": { "adjustMarginsForEdgeToEdge": "force" },
+  "plugins": { "CapacitorHttp": { "enabled": true } }
+}

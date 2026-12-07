@@ -1,0 +1,41 @@
+name: APK derle
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npx cap add android
+      - name: Uygulama ikonu
+        run: npx @capacitor/assets generate --android --iconBackgroundColor '#0f1b2d' --iconBackgroundColorDark '#0f1b2d' || echo "ikon üretilemedi, varsayılan kullanılacak"
+      - run: npx cap sync android
+      - name: Sürüm numarası
+        run: |
+          sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/" android/app/build.gradle
+          sed -i "s/versionName \"1.0\"/versionName \"1.${{ github.run_number }}\"/" android/app/build.gradle
+      - name: Sabit imza anahtarı (güncellemeler eskisinin üstüne kurulsun diye)
+        run: mkdir -p ~/.android && cp keystore/debug.keystore ~/.android/debug.keystore
+      - name: Derle
+        working-directory: android
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk ButceDefteri.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.${{ github.run_number }}
+          name: Bütçe Defteri 1.${{ github.run_number }}
+          make_latest: true
+          files: ButceDefteri.apk

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0f1b2d">
+<title>Bütçe Defteri</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="topbar">
+  <div id="title">Bütçe Defteri</div>
+  <div id="monthnav" hidden>
+    <button id="mPrev" aria-label="Önceki ay">‹</button>
+    <span id="mLabel"></span>
+    <button id="mNext" aria-label="Sonraki ay">›</button>
+  </div>
+</header>
+
+<main id="view"></main>
+
+<nav id="tabs">
+  <button data-tab="ekle" class="on"><span class="ic">＋</span><span>Ekle</span></button>
+  <button data-tab="ozet"><span class="ic">◔</span><span>Özet</span></button>
+  <button data-tab="kartlar"><span class="ic">▭</span><span>Kartlar</span></button>
+  <button data-tab="birikim"><span class="ic">◆</span><span>Birikim</span></button>
+  <button data-tab="diger"><span class="ic">≡</span><span>Diğer</span></button>
+</nav>
+
+<div id="sheet" hidden><div id="sheetBox"></div></div>
+<div id="toast" hidden></div>
+<input type="file" id="importFile" accept="application/json,.json" hidden>
+
+<script src="app.js"></script>
+</body>
+</html>
