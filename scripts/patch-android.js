@@ -56,3 +56,76 @@ g = g.replace(/android\s*\{/, `android {
     }`);
 fs.writeFileSync(bg, g);
 console.log('imza ayarı eklendi');
+
+// Ana ekran widget'ı: "＋ Harcama ekle" ve "Özet"
+const pkg = app, pkgDir = 'android/app/src/main/java/' + pkg.replace(/\./g, '/');
+fs.mkdirSync(pkgDir, { recursive: true });
+fs.writeFileSync(path.join(pkgDir, 'QuickAddWidget.java'), `package ${pkg};
+
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.widget.RemoteViews;
+
+public class QuickAddWidget extends AppWidgetProvider {
+    private static PendingIntent open(Context ctx, String target, int code) {
+        Intent i = new Intent(ctx, MainActivity.class);
+        i.setAction(Intent.ACTION_VIEW);
+        i.setData(Uri.parse("butcedefteri://" + target));
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(ctx, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+    @Override
+    public void onUpdate(Context ctx, AppWidgetManager mgr, int[] ids) {
+        for (int id : ids) {
+            RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.widget_quick);
+            v.setOnClickPendingIntent(R.id.w_add, open(ctx, "ekle", 101));
+            v.setOnClickPendingIntent(R.id.w_ozet, open(ctx, "ozet", 102));
+            mgr.updateAppWidget(id, v);
+        }
+    }
+}
+`);
+fs.mkdirSync(path.join(res, 'layout'), { recursive: true });
+fs.mkdirSync(path.join(res, 'drawable'), { recursive: true });
+fs.writeFileSync(path.join(res, 'drawable/widget_bg.xml'), `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#0f1b2d"/><corners android:radius="22dp"/>
+</shape>`);
+fs.writeFileSync(path.join(res, 'drawable/widget_btn.xml'), `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#0b6e4f"/><corners android:radius="16dp"/>
+</shape>`);
+fs.writeFileSync(path.join(res, 'layout/widget_quick.xml'), `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="horizontal" android:gravity="center_vertical"
+    android:background="@drawable/widget_bg" android:padding="6dp">
+    <TextView android:id="@+id/w_add" android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="match_parent" android:gravity="center"
+        android:background="@drawable/widget_btn" android:text="＋  Harcama ekle"
+        android:textColor="#ffffff" android:textSize="16sp" android:textStyle="bold"/>
+    <TextView android:id="@+id/w_ozet" android:layout_width="wrap_content"
+        android:layout_height="match_parent" android:gravity="center"
+        android:paddingStart="14dp" android:paddingEnd="12dp" android:text="Özet"
+        android:textColor="#cbd5e1" android:textSize="14sp"/>
+</LinearLayout>`);
+fs.writeFileSync(path.join(res, 'xml/widget_quick_info.xml'), `<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="180dp" android:minHeight="40dp"
+    android:targetCellWidth="3" android:targetCellHeight="1"
+    android:minResizeWidth="110dp" android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0" android:initialLayout="@layout/widget_quick"
+    android:previewLayout="@layout/widget_quick"
+    android:widgetCategory="home_screen"/>`);
+let m2 = fs.readFileSync(mf, 'utf8');
+m2 = m2.replace('</application>', `    <receiver android:name=".QuickAddWidget" android:exported="true" android:label="Harcama ekle">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quick_info" />
+        </receiver>
+    </application>`);
+fs.writeFileSync(mf, m2);
+console.log('widget eklendi');
