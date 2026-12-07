@@ -190,7 +190,9 @@ public class WidgetBridge extends Plugin {
     }
 }
 `);
-J('WidgetUtil.java', `import android.app.PendingIntent;
+J('WidgetUtil.java', `import android.app.AlarmManager;
+import android.app.PendingIntent;
+import java.util.Calendar;
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Context;
@@ -214,7 +216,28 @@ public class WidgetUtil {
         AppWidgetManager m = AppWidgetManager.getInstance(ctx);
         DueWidget.render(ctx, m, m.getAppWidgetIds(new ComponentName(ctx, DueWidget.class)));
         MonthWidget.render(ctx, m, m.getAppWidgetIds(new ComponentName(ctx, MonthWidget.class)));
+        scheduleMidnight(ctx);
     }
+    // Gece yarısından hemen sonra widget'ları yenile (gün sayacı ve ay değişimi için). Telefonu uyandırmaz.
+    static void scheduleMidnight(Context ctx) {
+        try {
+            Calendar c = Calendar.getInstance();
+            c.add(Calendar.DAY_OF_YEAR, 1);
+            c.set(Calendar.HOUR_OF_DAY, 0); c.set(Calendar.MINUTE, 1); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0);
+            Intent i = new Intent(ctx, MidnightReceiver.class);
+            PendingIntent pi = PendingIntent.getBroadcast(ctx, 401, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            ((AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE)).set(AlarmManager.RTC, c.getTimeInMillis(), pi);
+        } catch (Exception e) { }
+    }
+}
+`);
+J('MidnightReceiver.java', `import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+
+public class MidnightReceiver extends BroadcastReceiver {
+    @Override
+    public void onReceive(Context ctx, Intent intent) { WidgetUtil.refreshAll(ctx); }
 }
 `);
 J('DueWidget.java', `import android.appwidget.AppWidgetManager;
@@ -237,7 +260,7 @@ public class DueWidget extends AppWidgetProvider {
     private static final int[] DAYS = { R.id.w_d_t1, R.id.w_d_t2, R.id.w_d_t3 };
 
     @Override
-    public void onUpdate(Context ctx, AppWidgetManager mgr, int[] ids) { render(ctx, mgr, ids); }
+    public void onUpdate(Context ctx, AppWidgetManager mgr, int[] ids) { render(ctx, mgr, ids); WidgetUtil.scheduleMidnight(ctx); }
 
     static long daysUntil(String ymd) {
         try {
@@ -289,20 +312,22 @@ import org.json.JSONObject;
 
 public class MonthWidget extends AppWidgetProvider {
     @Override
-    public void onUpdate(Context ctx, AppWidgetManager mgr, int[] ids) { render(ctx, mgr, ids); }
+    public void onUpdate(Context ctx, AppWidgetManager mgr, int[] ids) { render(ctx, mgr, ids); WidgetUtil.scheduleMidnight(ctx); }
 
     static void render(Context ctx, AppWidgetManager mgr, int[] ids) {
         JSONObject m = WidgetUtil.data(ctx).optJSONObject("m");
         if (m == null) m = new JSONObject();
+        String nowYm = new java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.US).format(new java.util.Date());
+        boolean stale = !m.has("ym") || !nowYm.equals(m.optString("ym"));
         for (int id : ids) {
             RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.widget_month);
             v.setOnClickPendingIntent(R.id.w_m_root, WidgetUtil.open(ctx, "ozet", 301));
             v.setOnClickPendingIntent(R.id.w_m_add, WidgetUtil.open(ctx, "ekle", 302));
             v.setTextViewText(R.id.w_m_title, m.optString("l", "Bu ay"));
-            v.setTextViewText(R.id.w_m_spent, m.optString("g", "—"));
-            v.setTextViewText(R.id.w_m_line, "Gelir " + m.optString("i", "—") + "  ·  Kalan " + m.optString("k", "—"));
+            v.setTextViewText(R.id.w_m_spent, stale ? "—" : m.optString("g", "—"));
+            v.setTextViewText(R.id.w_m_line, stale ? "Güncellemek için uygulamayı aç" : "Gelir " + m.optString("i", "—") + "  ·  Kalan " + m.optString("k", "—"));
             v.setTextColor(R.id.w_m_line, Color.parseColor(m.optBoolean("neg") ? "#fca5a5" : "#cbd5e1"));
-            String lim = m.optString("lim", "");
+            String lim = stale ? "" : m.optString("lim", "");
             v.setViewVisibility(R.id.w_m_lim, lim.isEmpty() ? View.GONE : View.VISIBLE);
             v.setTextViewText(R.id.w_m_lim, lim);
             v.setTextColor(R.id.w_m_lim, Color.parseColor(m.optBoolean("limOver") ? "#fca5a5" : m.optBoolean("limWarn") ? "#fcd34d" : "#86efac"));
@@ -351,6 +376,11 @@ const recv = (cls, label, infoName) => `    <receiver android:name=".${cls}" and
         </receiver>
 `;
 let m3 = fs.readFileSync(mf, 'utf8');
-m3 = m3.replace('</application>', recv('DueWidget', 'Son ödemeler', 'widget_due_info') + recv('MonthWidget', 'Bu ay', 'widget_month_info') + '    </application>');
+m3 = m3.replace('</application>', `    <receiver android:name=".MidnightReceiver" android:exported="false" />
+    ` + recv('DueWidget', 'Son ödemeler', 'widget_due_info') + recv('MonthWidget', 'Bu ay', 'widget_month_info') + '    </application>');
 fs.writeFileSync(mf, m3);
+fs.writeFileSync(path.join(res, 'drawable/ic_stat_butce.xml'), `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M3,6h15a3,3 0 0,1 3,3v9a3,3 0 0,1 -3,3H6a3,3 0 0,1 -3,-3z M15,12a1.5,1.5 0 1,0 3,0a1.5,1.5 0 1,0 -3,0z M6,3h11v2H6z"/>
+</vector>`);
 console.log('veri widgetları eklendi');

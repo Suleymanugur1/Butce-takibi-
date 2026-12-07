@@ -2,6 +2,16 @@
   "appId": "com.suleymanugur.butcedefteri",
   "appName": "Bütçe Defteri",
   "webDir": "www",
-  "android": { "adjustMarginsForEdgeToEdge": "force" },
-  "plugins": { "CapacitorHttp": { "enabled": true } }
+  "android": {
+    "adjustMarginsForEdgeToEdge": "force"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_butce",
+      "iconColor": "#0b6e4f"
+    }
+  }
 }
