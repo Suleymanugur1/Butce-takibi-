@@ -636,15 +636,20 @@ function statusBox() {
   const bir = S.assets.filter(a => (a.dir || 'var') === 'var').reduce((t, a) => t + val(a), 0);
   const alac = S.assets.filter(a => a.dir === 'alacak').reduce((t, a) => t + val(a), 0), aborc = S.assets.filter(a => a.dir === 'borc').reduce((t, a) => t + val(a), 0);
   const kart = debtCalc().total, kredi = (S.loans || []).reduce((t, l) => t + loanRemain(l), 0);
-  const kmh = (S.accts || []).reduce((t, a) => t + acctBal(a, today()), 0);
-  if (!bir && !kart && !kredi && !kmh && !alac && !aborc) return '';
-  const net = bir + alac + kmh - kart - kredi - aborc;
-  const row = (l, v, cls) => v ? `<tr><td>${l}</td><td class="${cls || ''}">${fmtTL0(v)}</td></tr>` : '';
+  const bals = (S.accts || []).map(a => ({ n: a.name, b: acctBal(a, today()) }));
+  const kmhPlus = bals.filter(x => x.b > 0), kmhMinus = bals.filter(x => x.b < 0);
+  const assets = [['Birikim (altın, döviz, TL)', bir], ['Alacaklar', alac]].concat(kmhPlus.map(x => [esc(x.n), x.b])).filter(r => r[1] > 0.004);
+  const debts = [['Kart borcu', kart], ['Kredi borcu', kredi], ['Kişilere borç', aborc]].concat(kmhMinus.map(x => [esc(x.n) + ' (eksi bakiye)', -x.b])).filter(r => r[1] > 0.004);
+  if (!assets.length && !debts.length) return '';
+  const tA = assets.reduce((t, r) => t + r[1], 0), tD = debts.reduce((t, r) => t + r[1], 0), net = tA - tD;
+  const sec = (title, rows, tot, cls) => `<tr><td colspan="2" style="padding-top:10px;text-align:left"><b style="font-size:12px;letter-spacing:.4px;color:#5b6576">${title}</b></td></tr>
+    ${rows.length ? rows.map(r => `<tr><td style="padding-left:10px">${r[0]}</td><td>${fmtTL0(r[1])}</td></tr>`).join('') : '<tr><td style="padding-left:10px" class="mute">yok</td><td></td></tr>'}
+    <tr><td style="padding-left:10px"><b>Toplam</b></td><td class="${cls}"><b>${fmtTL0(tot)}</b></td></tr>`;
   return `<div class="box"><h3>Genel durum</h3><table class="st">
-    ${row('Birikim (altın, döviz, TL)', bir, 'grn')}${row('Alacaklar', alac, 'grn')}${(S.accts || []).length ? `<tr><td>Esnek hesap bakiyesi</td><td class="${kmh < 0 ? 'red' : 'grn'}">${fmtTL0(kmh)}</td></tr>` : ''}
-    ${row('Kart borcu', kart ? -kart : 0, 'red')}${row('Kredi borcu', kredi ? -kredi : 0, 'red')}${row('Kişilere borç', aborc ? -aborc : 0, 'red')}
-    <tr><td><b>Net durum</b></td><td class="${net >= 0 ? 'grn' : 'red'}"><b>${fmtTL0(net)}</b></td></tr></table>
-    <div class="mute" style="margin-top:6px">Birikimler alış fiyatıyla; kart ve kredi borcu kalan tutarlarla.</div></div>`;
+    ${sec('VARLIKLAR', assets, tA, 'grn')}
+    ${sec('BORÇLAR', debts, tD, 'red')}
+    <tr><td style="padding-top:12px"><b>Net varlık</b><div class="mute">varlıklar − borçlar</div></td><td style="padding-top:12px" class="${net >= 0 ? 'grn' : 'red'}"><b>${fmtTL0(net)}</b></td></tr></table>
+    <div class="mute" style="margin-top:6px">Birikimin azalmaz; net varlık “bütün borçlar ödense elde ne kalır” sorusunun cevabıdır. Birikimler alış fiyatıyla.</div></div>`;
 }
 function upcomingBox() {
   const T = today(), lim = (() => { const [y, m, d] = T.split('-').map(Number), x = new Date(y, m - 1, d + 35); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`; })();
