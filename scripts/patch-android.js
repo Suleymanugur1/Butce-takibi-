@@ -41,6 +41,7 @@ m = m.replace('<uses-permission android:name="android.permission.INTERNET" />', 
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />`);
 m = m.replace('</application>', `    <activity android:name=".ShortcutTrampoline" android:exported="true" android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>`);
+m = m.replace('android:allowBackup="true"', 'android:allowBackup="false"');
 fs.writeFileSync(mf, m);
 console.log('android yaması uygulandı');
 
