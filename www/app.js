@@ -77,7 +77,9 @@ function normalize(d) {
 }
 function load() {
   try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && (s.v || Array.isArray(s.tx))) return normalize(s); } catch (e) { }
-  return blank();
+  const b = blank();
+  try { if (!localStorage.getItem(KEY)) localStorage.setItem(KEY, JSON.stringify(b)); } catch (e) { }
+  return b;
 }
 let MEMO = null, IDX = null;
 function save() { MEMO = null; IDX = null; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Kaydedilemedi: depolama dolu olabilir', true); } clearTimeout(save.n); save.n = setTimeout(() => { scheduleNotifs(); pushWidget(); }, 1500); }
@@ -197,6 +199,7 @@ function runRecurring() {
     let ym = r.last ? addM(r.last, 1) : r.start;
     while (ym <= cur) {
       const date = ymd(ym, r.day);
+      if (S.tx.some(t => t.recur === r.id && ymOf(t.date) === ym)) { r.last = ym; ym = addM(ym, 1); made += 0; continue; }
       if (ym < cur || date <= today()) {
         S.tx.push({ id: uid(), kind: r.kind, amount: r.amount, date, cat: r.cat, pay: r.pay, inst: 1, note: r.name, recur: r.id });
         r.last = ym; made++;
@@ -677,7 +680,7 @@ function depositSheet(id) {
     <div class="grid2"><div><div class="lbl">Tutar ₺</div><input class="fld" id="da" inputmode="decimal"></div><div><div class="lbl">Tarih</div><input type="date" min="2000-01-01" max="2099-12-31" class="fld" id="dd" value="${today()}"></div></div>
     <button class="btn" id="ds">Kaydet</button>`, box => {
     $('#ds', box).onclick = () => {
-      const v = parseAmount($('#da', box).value); if (!(v > 0)) { toast('Tutar gir', true); return; }
+      const v = r2(parseAmount($('#da', box).value)); if (!(v > 0)) { toast('Tutar gir', true); return; }
       S.tx.push({ id: uid(), kind: 'transfer', amount: r2(v), date: validDate($('#dd', box).value) ? $('#dd', box).value : today(), cat: null, pay: id, inst: 1, note: 'Hesaba para yatırma' });
       save(); closeSheet(); toast('Kaydedildi'); vKartlar();
     };
@@ -690,7 +693,8 @@ function interestSheet(id, ym) {
     <div class="grid2"><div><div class="lbl">Faiz + vergiler ₺</div><input class="fld" id="fa" inputmode="decimal" value="${fmtN(ex ? ex.amount : est)}"></div><div><div class="lbl">İşlem tarihi</div><input type="date" min="2000-01-01" max="2099-12-31" class="fld" id="fd" value="${ex ? ex.date : (ym === ymOf(today()) ? today() : ymd(ym, dim(ym)))}"></div></div>
     <button class="btn" id="fs">${ex ? 'Güncelle' : 'Faizi kaydet'}</button>`, box => {
     $('#fs', box).onclick = () => {
-      const v = parseAmount($('#fa', box).value); if (!(v >= 0)) { toast('Tutar gir', true); return; }
+      const v = r2(parseAmount($('#fa', box).value));
+      if (!(v > 0)) { if (ex) { S.tx = S.tx.filter(t => t !== ex); save(); closeSheet(); toast('Faiz kaydı kaldırıldı'); vKartlar(); return; } toast('Faiz tutarı gir (0\'dan büyük)', true); return; }
       const fd = $('#fd', box).value; const rec = { kind: 'gider', amount: r2(v), date: validDate(fd) ? fd : (ym === ymOf(today()) ? today() : ymd(ym, dim(ym))), cat: faizCat().id, pay: id, inst: 1, note: `${a.name} faizi ${ymShort(ym)}`, faiz: ym };
       if (ex) Object.assign(ex, rec); else S.tx.push(Object.assign({ id: uid() }, rec));
       save(); closeSheet(); toast('Faiz kaydedildi'); vKartlar();
@@ -793,7 +797,7 @@ function paySheet(c, ym) {
     draw();
     $$('[data-f]', box).forEach(b => b.onclick = () => $('#pa', box).value = fmtN(r2(rem * +b.dataset.f)));
     $('#ps', box).onclick = () => {
-      const v = parseAmount($('#pa', box).value); if (!(v > 0)) { toast('Tutar gir', true); return; }
+      const v = r2(parseAmount($('#pa', box).value)); if (!(v > 0)) { toast('Tutar gir', true); return; }
       const date = validDate($('#pd', box).value) ? $('#pd', box).value : today(), lim = addM(openStmt(c), 24);
       S.tx.push({ id: uid(), kind: 'odeme', amount: r2(v), date, cat: null, pay: from, card: c.id, stmt: ym, inst: 1, note: `${c.name} ${ymShort(ym)} ekstresi` });
       save(); closeSheet(); toast(v > rem + 0.01 ? `Ekstre kapandı · fazlası (${fmtTL(r2(v - rem))}) karta alacak olarak geçti` : v >= rem - 0.01 ? 'Ekstre kapandı' : `Kalan ${fmtTL(r2(rem - v))}`); go(TAB);
@@ -981,11 +985,11 @@ function recurSheet(id) {
     $$('#rk button', box).forEach(b => b.onclick = () => { kind = b.dataset.k; $$('#rk button', box).forEach(x => x.classList.toggle('on', x === b)); draw(); });
     draw();
     $('#rsv', box).onclick = () => {
-      const name = $('#rn', box).value.trim(), amount = parseAmount($('#ra', box).value), day = parseInt($('#rd', box).value);
+      const name = $('#rn', box).value.trim(), amount = r2(parseAmount($('#ra', box).value)), day = parseInt($('#rd', box).value);
       if (!name || !(amount > 0)) { toast('Ad ve tutar gir', true); return; }
       if (!(day >= 1 && day <= 31)) { toast('Gün 1–31 arası olmalı', true); return; }
       const rec = { name, kind, amount: r2(amount), day, cat: catId, pay: kind === 'gelir' && card(pay) ? 'nakit' : pay };
-      if (id) { const was = r.active, now = $('#rac', box).checked; Object.assign(r, rec, { active: now }); if (!was && now) { const pm = addM(ymOf(today()), -1); if (!r.last || r.last < pm) r.last = pm; } }
+      if (id) { const was = r.active, now = $('#rac', box).checked; Object.assign(r, rec, { active: now }); if (!was && now) r.last = [r.last, addM(ymOf(today()), -1), r.start && addM(r.start, -1)].filter(Boolean).sort().pop(); }
       else {
         let st = $('#rs', box).value || ymOf(today()); if (!/^\d{4}-\d\d$/.test(st) || st < '2000-01') st = ymOf(today());
         const cnt = (+ymOf(today()).slice(0, 4) - +st.slice(0, 4)) * 12 + (+ymOf(today()).slice(5) - +st.slice(5));
