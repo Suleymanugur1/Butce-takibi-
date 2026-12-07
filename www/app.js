@@ -64,7 +64,7 @@ function load() {
   return blank();
 }
 let MEMO = null;
-function save() { MEMO = null; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Kaydedilemedi: depolama dolu olabilir', true); } clearTimeout(save.n); save.n = setTimeout(scheduleNotifs, 1500); }
+function save() { MEMO = null; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Kaydedilemedi: depolama dolu olabilir', true); } clearTimeout(save.n); save.n = setTimeout(() => { scheduleNotifs(); pushWidget(); }, 1500); }
 
 const cat = id => S.cats.find(c => c.id === id);
 const card = id => S.cards.find(c => c.id === id);
@@ -994,6 +994,29 @@ async function scheduleNotifs(ask) {
     if (list.length) await L.schedule({ notifications: list });
   } catch (e) { console.warn('bildirim', e); }
 }
+/* ---------- ana ekran widget verisi ---------- */
+function widgetSnap() {
+  const dues = [];
+  for (const c of S.cards) {
+    const o = openStmt(c);
+    for (let k = -12; k <= 0; k++) {
+      const ym = addM(o, k), rem = stmtRemain(c, ym); if (rem < 0.01) continue;
+      dues.push({ n: c.name, d: dueDate(c, ym), a: fmtTL0(rem) });
+    }
+  }
+  dues.sort((a, b) => a.d.localeCompare(b.d));
+  const M = ymOf(today()), m = monthCalc(M);
+  let top = null;
+  S.cats.filter(c => c.kind === 'gider' && c.limit > 0).forEach(c => { const p = (m.byCat[c.id] || 0) / c.limit; if (!top || p > top.p) top = { n: c.name, p }; });
+  return { dues: dues.slice(0, 3), m: { l: ymLabel(M), g: fmtTL0(m.gider), i: fmtTL0(m.gelir), k: fmtTL0(m.gelir - m.gider), neg: m.gelir - m.gider < 0,
+    lim: top ? `${top.n} limiti %${Math.round(top.p * 100)}` : '', limOver: !!top && top.p >= 1, limWarn: !!top && top.p >= 0.8 } };
+}
+function pushWidget() {
+  const C = window.Capacitor; if (!NATIVE()) return;
+  const W = (C.Plugins && C.Plugins.WidgetBridge) || (C.registerPlugin && C.registerPlugin('WidgetBridge'));
+  if (!W || !W.update) return;
+  try { W.update({ data: JSON.stringify(widgetSnap()) }).catch(() => { }); } catch (e) { }
+}
 let locked = false, pausedAt = 0;
 async function unlock() {
   const B = PL('NativeBiometric'); if (!S.lock || !NATIVE() || !B) return;
@@ -1019,7 +1042,7 @@ function setupNative() {
     if (TAB !== 'ekle') { resetForm(); return go('ekle'); }
     C.Plugins.App.exitApp();
   });
-  C.Plugins.App.addListener('resume', () => { if (runRecurring()) go(TAB); if (Date.now() - pausedAt > 30000) unlock(); });
+  C.Plugins.App.addListener('resume', () => { if (runRecurring()) go(TAB); pushWidget(); if (Date.now() - pausedAt > 30000) unlock(); });
   C.Plugins.App.addListener('pause', () => { pausedAt = Date.now(); });
   C.Plugins.App.addListener('appUrlOpen', e => route(e.url));
   C.Plugins.App.getLaunchUrl().then(r => r && route(r.url)).catch(() => { });
@@ -1030,8 +1053,9 @@ runRecurring();
 setupNative();
 unlock();
 setTimeout(scheduleNotifs, 2500);
+setTimeout(pushWidget, 1200);
 go('ekle');
 if (!S.prices || Date.now() - S.prices.got > 30 * 60 * 1000) fetchPrices(false);
 
 // test için dışa aç
-window.__B = { S: () => S, stmtFor, cutDate, dueDate, cardItems, monthCalc, debtCalc, setPer, save, runRecurring };
+window.__B = { widgetSnap, S: () => S, stmtFor, cutDate, dueDate, cardItems, monthCalc, debtCalc, setPer, save, runRecurring };

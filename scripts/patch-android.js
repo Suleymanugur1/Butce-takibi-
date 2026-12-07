@@ -129,3 +129,199 @@ m2 = m2.replace('</application>', `    <receiver android:name=".QuickAddWidget" 
     </application>`);
 fs.writeFileSync(mf, m2);
 console.log('widget eklendi');
+
+// Veri gösteren widget'lar: Son ödemeler + Bu ay. Uygulama veriyi WidgetBridge eklentisiyle aktarır.
+const J = (name, body) => fs.writeFileSync(path.join(pkgDir, name), `package ${pkg};\n\n${body}`);
+fs.writeFileSync(path.join(pkgDir, 'MainActivity.java'), `package ${pkg};
+
+import android.os.Bundle;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(WidgetBridge.class);
+        super.onCreate(savedInstanceState);
+    }
+}
+`);
+J('WidgetBridge.java', `import android.content.Context;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+@CapacitorPlugin(name = "WidgetBridge")
+public class WidgetBridge extends Plugin {
+    @PluginMethod
+    public void update(PluginCall call) {
+        Context ctx = getContext();
+        ctx.getSharedPreferences("butce_widget", Context.MODE_PRIVATE).edit().putString("data", call.getString("data", "{}")).apply();
+        WidgetUtil.refreshAll(ctx);
+        call.resolve();
+    }
+}
+`);
+J('WidgetUtil.java', `import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import org.json.JSONObject;
+
+public class WidgetUtil {
+    static PendingIntent open(Context ctx, String target, int code) {
+        Intent i = new Intent(ctx, MainActivity.class);
+        i.setAction(Intent.ACTION_VIEW);
+        i.setData(Uri.parse("butcedefteri://" + target));
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(ctx, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+    static JSONObject data(Context ctx) {
+        try { return new JSONObject(ctx.getSharedPreferences("butce_widget", Context.MODE_PRIVATE).getString("data", "{}")); }
+        catch (Exception e) { return new JSONObject(); }
+    }
+    static void refreshAll(Context ctx) {
+        AppWidgetManager m = AppWidgetManager.getInstance(ctx);
+        DueWidget.render(ctx, m, m.getAppWidgetIds(new ComponentName(ctx, DueWidget.class)));
+        MonthWidget.render(ctx, m, m.getAppWidgetIds(new ComponentName(ctx, MonthWidget.class)));
+    }
+}
+`);
+J('DueWidget.java', `import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.Context;
+import android.graphics.Color;
+import android.view.View;
+import android.widget.RemoteViews;
+import java.text.SimpleDateFormat;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.Locale;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public class DueWidget extends AppWidgetProvider {
+    private static final int[] ROW = { R.id.w_d_row1, R.id.w_d_row2, R.id.w_d_row3 };
+    private static final int[] NAME = { R.id.w_d_n1, R.id.w_d_n2, R.id.w_d_n3 };
+    private static final int[] AMT = { R.id.w_d_a1, R.id.w_d_a2, R.id.w_d_a3 };
+    private static final int[] DAYS = { R.id.w_d_t1, R.id.w_d_t2, R.id.w_d_t3 };
+
+    @Override
+    public void onUpdate(Context ctx, AppWidgetManager mgr, int[] ids) { render(ctx, mgr, ids); }
+
+    static long daysUntil(String ymd) {
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            Date d = f.parse(ymd);
+            Calendar t = Calendar.getInstance();
+            t.set(Calendar.HOUR_OF_DAY, 0); t.set(Calendar.MINUTE, 0); t.set(Calendar.SECOND, 0); t.set(Calendar.MILLISECOND, 0);
+            return Math.round((d.getTime() - t.getTimeInMillis()) / 86400000.0);
+        } catch (Exception e) { return 999; }
+    }
+
+    static void render(Context ctx, AppWidgetManager mgr, int[] ids) {
+        JSONObject data = WidgetUtil.data(ctx);
+        JSONArray dues = data.optJSONArray("dues");
+        int n = dues == null ? 0 : dues.length();
+        for (int id : ids) {
+            RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.widget_due);
+            v.setOnClickPendingIntent(R.id.w_d_root, WidgetUtil.open(ctx, "kartlar", 201));
+            v.setViewVisibility(R.id.w_d_empty, n == 0 ? View.VISIBLE : View.GONE);
+            for (int i = 0; i < 3; i++) {
+                if (i >= n) { v.setViewVisibility(ROW[i], View.GONE); continue; }
+                JSONObject o = dues.optJSONObject(i);
+                v.setViewVisibility(ROW[i], View.VISIBLE);
+                v.setTextViewText(NAME[i], o.optString("n"));
+                v.setTextViewText(AMT[i], o.optString("a"));
+                long d = daysUntil(o.optString("d"));
+                String txt; int col;
+                if (d < 0) { txt = (-d) + " gün gecikti"; col = Color.parseColor("#fca5a5"); }
+                else if (d == 0) { txt = "Bugün"; col = Color.parseColor("#fca5a5"); }
+                else if (d == 1) { txt = "Yarın"; col = Color.parseColor("#fcd34d"); }
+                else if (d <= 3) { txt = d + " gün"; col = Color.parseColor("#fcd34d"); }
+                else { txt = d + " gün"; col = Color.parseColor("#86efac"); }
+                v.setTextViewText(DAYS[i], txt);
+                v.setTextColor(DAYS[i], col);
+            }
+            mgr.updateAppWidget(id, v);
+        }
+    }
+}
+`);
+J('MonthWidget.java', `import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.Context;
+import android.graphics.Color;
+import android.view.View;
+import android.widget.RemoteViews;
+import org.json.JSONObject;
+
+public class MonthWidget extends AppWidgetProvider {
+    @Override
+    public void onUpdate(Context ctx, AppWidgetManager mgr, int[] ids) { render(ctx, mgr, ids); }
+
+    static void render(Context ctx, AppWidgetManager mgr, int[] ids) {
+        JSONObject m = WidgetUtil.data(ctx).optJSONObject("m");
+        if (m == null) m = new JSONObject();
+        for (int id : ids) {
+            RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.widget_month);
+            v.setOnClickPendingIntent(R.id.w_m_root, WidgetUtil.open(ctx, "ozet", 301));
+            v.setOnClickPendingIntent(R.id.w_m_add, WidgetUtil.open(ctx, "ekle", 302));
+            v.setTextViewText(R.id.w_m_title, m.optString("l", "Bu ay"));
+            v.setTextViewText(R.id.w_m_spent, m.optString("g", "—"));
+            v.setTextViewText(R.id.w_m_line, "Gelir " + m.optString("i", "—") + "  ·  Kalan " + m.optString("k", "—"));
+            v.setTextColor(R.id.w_m_line, Color.parseColor(m.optBoolean("neg") ? "#fca5a5" : "#cbd5e1"));
+            String lim = m.optString("lim", "");
+            v.setViewVisibility(R.id.w_m_lim, lim.isEmpty() ? View.GONE : View.VISIBLE);
+            v.setTextViewText(R.id.w_m_lim, lim);
+            v.setTextColor(R.id.w_m_lim, Color.parseColor(m.optBoolean("limOver") ? "#fca5a5" : m.optBoolean("limWarn") ? "#fcd34d" : "#86efac"));
+            mgr.updateAppWidget(id, v);
+        }
+    }
+}
+`);
+const row = i => `
+    <LinearLayout android:id="@+id/w_d_row${i}" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingTop="5dp" android:visibility="gone">
+        <TextView android:id="@+id/w_d_n${i}" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:textColor="#ffffff" android:textSize="14sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/w_d_a${i}" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingEnd="10dp" android:textColor="#e2e8f0" android:textSize="13sp"/>
+        <TextView android:id="@+id/w_d_t${i}" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="13sp" android:textStyle="bold"/>
+    </LinearLayout>`;
+fs.writeFileSync(path.join(res, 'layout/widget_due.xml'), `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_d_root"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+    android:background="@drawable/widget_bg" android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="10dp" android:paddingBottom="10dp">
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Son ödemeler" android:textColor="#9fb0c8" android:textSize="12sp" android:textStyle="bold"/>
+    <TextView android:id="@+id/w_d_empty" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingTop="8dp" android:text="Ödenecek ekstre yok ✓" android:textColor="#86efac" android:textSize="14sp"/>${row(1)}${row(2)}${row(3)}
+</LinearLayout>`);
+fs.writeFileSync(path.join(res, 'layout/widget_month.xml'), `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_m_root"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+    android:background="@drawable/widget_bg" android:paddingStart="14dp" android:paddingEnd="10dp" android:paddingTop="10dp" android:paddingBottom="10dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:id="@+id/w_m_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Bu ay" android:textColor="#9fb0c8" android:textSize="12sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/w_m_add" android:layout_width="34dp" android:layout_height="34dp" android:gravity="center" android:background="@drawable/widget_btn" android:text="＋" android:textColor="#ffffff" android:textSize="18sp" android:textStyle="bold"/>
+    </LinearLayout>
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Harcanan" android:textColor="#9fb0c8" android:textSize="11sp"/>
+    <TextView android:id="@+id/w_m_spent" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#ffffff" android:textSize="22sp" android:textStyle="bold"/>
+    <TextView android:id="@+id/w_m_line" android:layout_width="wrap_content" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:textSize="12sp"/>
+    <TextView android:id="@+id/w_m_lim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingTop="3dp" android:singleLine="true" android:ellipsize="end" android:textSize="12sp" android:textStyle="bold"/>
+</LinearLayout>`);
+const info = (layout, w, h) => `<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="${w}dp" android:minHeight="${h}dp" android:targetCellWidth="3" android:targetCellHeight="2"
+    android:minResizeWidth="150dp" android:minResizeHeight="80dp" android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="10800000" android:initialLayout="@layout/${layout}" android:previewLayout="@layout/${layout}"
+    android:widgetCategory="home_screen"/>`;
+fs.writeFileSync(path.join(res, 'xml/widget_due_info.xml'), info('widget_due', 200, 110));
+fs.writeFileSync(path.join(res, 'xml/widget_month_info.xml'), info('widget_month', 180, 110));
+const recv = (cls, label, infoName) => `    <receiver android:name=".${cls}" android:exported="true" android:label="${label}">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/${infoName}" />
+        </receiver>
+`;
+let m3 = fs.readFileSync(mf, 'utf8');
+m3 = m3.replace('</application>', recv('DueWidget', 'Son ödemeler', 'widget_due_info') + recv('MonthWidget', 'Bu ay', 'widget_month_info') + '    </application>');
+fs.writeFileSync(mf, m3);
+console.log('veri widgetları eklendi');
