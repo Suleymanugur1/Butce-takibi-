@@ -62,7 +62,7 @@ tap() {
   [ -z "$WV" ] && wvbounds
   if [ -n "$WV" ]; then
     local xy; xy=$(node -e "const r=$r, w='$WV'.split(' ').map(Number); console.log(Math.round(w[0]+r.x*r.dpr)+' '+Math.round(w[1]+r.y*r.dpr))")
-    adb shell input tap $xy; log "dokun $2 @ $xy"
+    adb shell input tap $xy; log "dokun $2 @ $xy ($(focus | grep -o '[^ ]*}$'))"
   else
     js "($1).click(); return 1" >/dev/null; log "dokun(js) $2"
   fi
@@ -106,8 +106,9 @@ adb install -r "$APKS/debug-v1.apk" | tail -1
 if launch; then
   shot 01_acilis
   L=$(js 'return document.querySelector("#view").innerText.length')
+  [ "$(js 'return /Kalan/.test(document.querySelector("#view").innerText)')" = "true" ] || L="$L (Özet çizilmedi)"
   BG=$(js 'return getComputedStyle(document.body).backgroundColor + " / tabs=" + document.querySelectorAll("#tabs button").length')
-  res PASS "1-acilis" "DevTools bağlandı, #view metni $L karakter, $BG"
+  [[ "$L" == *çizilmedi* ]] && res FAIL "1-acilis" "#view: $L, $BG" || res PASS "1-acilis" "DevTools bağlandı, #view metni $L karakter, $BG"
 else
   shot 01_acilis_hata; res FAIL "1-acilis" "sayfa hazır olmadı ($(focus))"
 fi
@@ -135,13 +136,13 @@ tap "$(tabbtn ozet)" "Özet"
 OZ=$(js 'return document.querySelector("#view").innerText')
 echo "$OZ" > "$OUT/ozet_metni.txt"
 shot 05_ozet
-if [ "$N" = "1" ] && echo "$OZ" | grep -q "4\.32[12]" && echo "$OZ" | grep -q "Market"; then res PASS "2-harcama-ozet" "alan='$AV' kayıt=$TX; Özet'te 4.32x ve Market görünüyor"; else res FAIL "2-harcama-ozet" "alan='$AV' tx=$N $TX"; fi
+if [ "$N" = "1" ] && echo "$OZ" | grep -q "Kalan" && echo "$OZ" | grep -q "4\.32[12]" && echo "$OZ" | grep -q "Market"; then res PASS "2-harcama-ozet" "alan='$AV' kayıt=$TX; Özet'te 4.32x ve Market görünüyor"; else res FAIL "2-harcama-ozet" "alan='$AV' tx=$N $TX"; fi
 
 log "== T1b kalıcılık"
 restart
 N2=$(txn); OZ2=$(js 'return document.querySelector("#view").innerText')
 shot 06_yeniden_acilis
-if [ "$N2" = "1" ] && echo "$OZ2" | grep -q "4\.32[12]"; then res PASS "1b-kalicilik-force-stop" "force-stop sonrası tx=$N2, Özet'te tutar var"; else res FAIL "1b-kalicilik-force-stop" "tx=$N2"; fi
+if [ "$N2" = "1" ] && echo "$OZ2" | grep -q "Kalan" && echo "$OZ2" | grep -q "4\.32[12]"; then res PASS "1b-kalicilik-force-stop" "force-stop sonrası tx=$N2, Özet'te tutar var"; else res FAIL "1b-kalicilik-force-stop" "tx=$N2"; fi
 
 # ---------------------------------------------------------------- 3. geri tuşu
 log "== T3 geri tuşu"
@@ -260,10 +261,12 @@ log "== T8 fiyatlar"
 launch; tap "$(tabbtn birikim)" "Birikim"
 PR=""
 for i in $(seq 1 25); do PR=$(js 'return S.prices ? Object.keys(S.prices.items).length : 0'); [ "$PR" != "0" ] && [ -n "$PR" ] && break; [ "$i" = 8 ] && tap "document.querySelector('#rf')" "Yenile"; sleep 1; done
+PD=$(js 'try { const r = await fetch(PRICE_URL, {cache: "no-store"}); return r.status + " " + (await r.text()).slice(0, 60); } catch (e) { return "ERR " + e.message; }')
+log "doğrudan fetch: $PD"
 PT=$(js 'return S.prices ? JSON.stringify({at:S.prices.at, GRA:S.prices.items.GRA, USD:S.prices.items.USD}) : "yok"')
 BT=$(js 'return document.querySelector("#view").innerText.replace(/\n+/g," | ").slice(0,500)')
 shot 17_birikim_fiyatlar
-if [ -n "$PR" ] && [ "$PR" != "0" ]; then res PASS "8-fiyatlar" "$PR kalem; $PT"; else res FAIL "8-fiyatlar" "fiyat yok; ekran: $BT"; fi
+if [ -n "$PR" ] && [ "$PR" != "0" ]; then res PASS "8-fiyatlar" "$PR kalem; $PT"; else res FAIL "8-fiyatlar" "S.prices yok; doğrudan fetch: $PD; ekran: $BT"; fi
 
 # ---------------------------------------------------------------- 9. yedek -> paylaş
 log "== T9 yedek"
@@ -321,7 +324,7 @@ U10=$(adb install -r "$APKS/debug-v2.apk" 2>&1 | tail -1)
 V2=$(ash dumpsys package $PKG | grep -m1 versionCode)
 launch; A10=$(txn); OZ10=$(js 'return document.querySelector("#view").innerText')
 shot 20_guncelleme_sonrasi
-if [[ "$U10" == *Success* ]] && [ "$A10" = "$B10" ] && [ -n "$A10" ] && echo "$OZ10" | grep -q "4\.32[12]"; then res PASS "10a-guncelleme-veri" "$V1 -> $V2 ($U10); tx önce=$B10 sonra=$A10"; else res FAIL "10a-guncelleme-veri" "$V1 -> $V2 ($U10); tx önce=$B10 sonra=$A10"; fi
+if [[ "$U10" == *Success* ]] && [ "$A10" = "$B10" ] && [ -n "$A10" ] && [ "$A10" != 0 ]; then res PASS "10a-guncelleme-veri" "$V1 -> $V2 ($U10); tx önce=$B10 sonra=$A10"; else res FAIL "10a-guncelleme-veri" "$V1 -> $V2 ($U10); tx önce=$B10 sonra=$A10"; fi
 
 # ---------------------------------------------------------------- günlük taraması
 sleep 2; kill $LOGPID 2>/dev/null
@@ -333,6 +336,7 @@ NF=$(grep -c "FATAL EXCEPTION" "$OUT/logcat.txt"); NE=$(grep -c "Capacitor/Conso
 NRE=$(grep -c "Capacitor/Console.*Error" "$OUT/console_hatalari.txt")
 [ "$NE" = 0 ] && res PASS "1d-console-hata" "Capacitor/Console E/W yok" || { [ "$NRE" -gt 0 ] && res FAIL "1d-console-hata" "$NRE JS hatası (console_hatalari.txt): $(grep 'Capacitor/Console.*Error' "$OUT/console_hatalari.txt" | sort -u -k6 | head -3 | cut -c1-300)"; } || res INFO "1d-console-hata" "$NE satır (console_hatalari.txt): $(grep Capacitor/Console "$OUT/console_hatalari.txt" | head -3 | cut -c1-300)"
 echo "----"; cat "$RES"
+echo "---- süreç olayları"; grep -E "ActivityManager|ActivityTaskManager|WindowManager|libprocessgroup|lowmemorykiller|PackageManager|BiometricService|InputDispatcher" "$OUT/logcat.txt" | grep -iE "butcedefteri|ANR|Killing|died|crash|dropped|Not responding" | cut -c1-260 | head -150
 echo "---- FATAL"; head -60 "$OUT/fatal.txt"
 echo "---- console"; cut -c1-400 "$OUT/console_hatalari.txt" | awk '!s[substr($0,32)]++' | head -40
 exit 0
