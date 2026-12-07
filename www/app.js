@@ -47,7 +47,7 @@ const ASSETS = {
   TAMALTIN: { ad: 'Tam altın', birim: 'adet' },
   USD: { ad: 'Dolar', birim: '$' },
   EUR: { ad: 'Euro', birim: '€' },
-  TL: { ad: 'TL birikim', birim: '₺' }
+  TL: { ad: 'Nakit TL', birim: '₺' }
 };
 const PRICE_URL = 'https://finans.truncgil.com/v4/today.json';
 
