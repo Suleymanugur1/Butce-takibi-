@@ -1,0 +1,106 @@
+name: Emülatör testi
+on:
+  push:
+    branches: [emu-test]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - name: Biyometrik eklenti düzeltmesi (apk.yml ile aynı)
+        run: |
+          F=node_modules/@capgo/capacitor-native-biometric/android/src/main/java/ee/forgr/biometric/AuthActivity.java
+          sed -i 's/int authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG;/int authenticators = (useFallback \&\& Build.VERSION.SDK_INT < 30) ? BiometricManager.Authenticators.BIOMETRIC_WEAK : BiometricManager.Authenticators.BIOMETRIC_STRONG;/' $F
+          grep -q "BIOMETRIC_WEAK : BiometricManager" $F
+      - run: npx cap add android
+      - name: Uygulama ikonu
+        run: npx @capacitor/assets generate --android --iconBackgroundColor '#0f1b2d' --iconBackgroundColorDark '#0f1b2d' || echo "ikon üretilemedi"
+      - run: npx cap sync android
+      - run: node scripts/patch-android.js
+      - name: Sabit imza anahtarı
+        run: mkdir -p ~/.android && cp keystore/debug.keystore ~/.android/debug.keystore
+      - name: Derle (debug v1, debug v2, release)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          mkdir -p ../apks
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../apks/debug-v1.apk
+          sed -i "s/versionCode 1$/versionCode 2/; s/versionName \"1.0\"/versionName \"1.0-emu2\"/" app/build.gradle
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../apks/debug-v2.apk
+          sed -i "s/versionCode 2$/versionCode 100000/" app/build.gradle
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk ../apks/release.apk
+      - name: İmza ve ikon kimliği
+        run: |
+          for f in apks/*.apk; do echo $f; keytool -printcert -jarfile $f | grep SHA256: | head -1; done
+          AAPT2=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/aapt2
+          $AAPT2 dump resources apks/debug-v1.apk | grep "drawable/ic_stat_butce" | grep -o "0x[0-9a-f]*" | head -1 | tee apks/icon_id.txt
+      - name: Yayımlanmış son sürüm (güncelleme testi için)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download --repo ${{ github.repository }} --pattern ButceDefteri.apk --dir apks/old || echo "indirilemedi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apks
+          path: apks/
+
+  emu:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 30]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: apks
+          path: apks
+      - name: KVM'yi etkinleştir
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Emülatörde test
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          APKS: ${{ github.workspace }}/apks
+          OUT: ${{ github.workspace }}/out
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          script: bash .github/emu/run.sh ${{ matrix.api }}
+      - name: Sonuç özeti
+        if: always()
+        run: |
+          cat out/results.txt || true
+          echo "### API ${{ matrix.api }}" >> $GITHUB_STEP_SUMMARY
+          sed 's/^/    /' out/results.txt >> $GITHUB_STEP_SUMMARY || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emu-api${{ matrix.api }}
+          path: out/
