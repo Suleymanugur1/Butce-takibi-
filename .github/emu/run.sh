@@ -148,7 +148,8 @@ log "== T3 geri tuşu"
 BK=""
 for t in ekle kartlar krediler birikim diger; do
   tap "$(tabbtn $t)" "$t"; hidekb
-  a=$(curtab); adb shell input keyevent 4; sleep 1.5; b=$(curtab)
+  a=$(curtab); shot "07_${t}_geri_oncesi"; adb shell input keyevent 4; sleep 1.5; b=$(curtab)
+  [[ "$b" == *ERR* ]] && { b="KAPANDI[$(focus | grep -o '[^ /]*}$')]"; shot "07_${t}_geri_sonrasi"; launch >/dev/null; }
   BK="$BK $t:$a->$b"
 done
 tap "$(tabbtn diger)" "Diğer"; tap "document.querySelector('[data-go=ayarlar]')" "Kilit ve bildirimler"
@@ -329,6 +330,9 @@ grep -E "Capacitor/Console|chromium" "$OUT/logcat.txt" | grep -E " [EW] |Uncaugh
 grep -E "Capacitor/Console" "$OUT/logcat.txt" > "$OUT/console_tumu.txt"
 NF=$(grep -c "FATAL EXCEPTION" "$OUT/logcat.txt"); NE=$(grep -c "Capacitor/Console" "$OUT/console_hatalari.txt")
 [ "$NF" = 0 ] && res PASS "1c-logcat-FATAL" "FATAL EXCEPTION yok" || res FAIL "1c-logcat-FATAL" "$NF FATAL (fatal.txt)"
-[ "$NE" = 0 ] && res PASS "1d-console-hata" "Capacitor/Console E/W yok" || res INFO "1d-console-hata" "$NE satır (console_hatalari.txt): $(grep Capacitor/Console "$OUT/console_hatalari.txt" | head -3 | cut -c1-300)"
+NRE=$(grep -c "Capacitor/Console.*Error" "$OUT/console_hatalari.txt")
+[ "$NE" = 0 ] && res PASS "1d-console-hata" "Capacitor/Console E/W yok" || { [ "$NRE" -gt 0 ] && res FAIL "1d-console-hata" "$NRE JS hatası (console_hatalari.txt): $(grep 'Capacitor/Console.*Error' "$OUT/console_hatalari.txt" | sort -u -k6 | head -3 | cut -c1-300)"; } || res INFO "1d-console-hata" "$NE satır (console_hatalari.txt): $(grep Capacitor/Console "$OUT/console_hatalari.txt" | head -3 | cut -c1-300)"
 echo "----"; cat "$RES"
+echo "---- FATAL"; head -60 "$OUT/fatal.txt"
+echo "---- console"; cut -c1-400 "$OUT/console_hatalari.txt" | awk '!s[substr($0,32)]++' | head -40
 exit 0

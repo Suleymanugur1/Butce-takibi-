@@ -99,6 +99,12 @@ jobs:
           cat out/results.txt || true
           echo "### API ${{ matrix.api }}" >> $GITHUB_STEP_SUMMARY
           sed 's/^/    /' out/results.txt >> $GITHUB_STEP_SUMMARY || true
+      - name: Ekran görüntülerini günlüğe yaz
+        if: always()
+        run: |
+          mkdir -p /tmp/sh && cd /tmp/sh && npm i --no-save --silent sharp@0.33 >/dev/null 2>&1
+          NODE_PATH=/tmp/sh/node_modules node $GITHUB_WORKSPACE/.github/emu/dump-shots.js $GITHUB_WORKSPACE/out/shots
+          echo "@@FILE console_hatalari.txt"; cut -c1-300 $GITHUB_WORKSPACE/out/console_hatalari.txt | head -80
       - uses: actions/upload-artifact@v4
         if: always()
         with:
