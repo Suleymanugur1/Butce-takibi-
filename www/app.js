@@ -265,7 +265,20 @@ function monthCalc(M) {
   bekleyen = r2(bekleyen);
   const gider = nakit + odenen;
   const birikim = S.tx.filter(t => t.kind === 'birikim' && ymOf(t.date) === M).reduce((a, t) => a + t.amount, 0);
-  return { gelir, nakit, kart, kartTaksit, odenen, bekleyen, gider, birikim, oran: gelir > 0 ? birikim / gelir : 0, kalan: gelir - gider - birikim, kalanSonra: gelir - gider - birikim - bekleyen, byCat, kartIt, faiz };
+  // Bu ay henüz işlenmemiş kredi taksitleri ve düzenli gider/gelirler (yalnız bu ay ve sonrası için)
+  let bkKredi = 0, bkDuz = 0, upGelir = 0;
+  const T = today();
+  if (M >= ymOf(T)) {
+    for (const l of S.loans || []) if (!card(l.pay)) bkKredi += loanSched(l).filter(x => ymOf(x.date) === M).reduce((a, x) => a + x.amt, 0);
+    for (const r of S.recur) {
+      if (!r.active || (r.last && r.last >= M) || (r.start && r.start > M) || card(r.pay)) continue;
+      if (S.tx.some(t => t.recur === r.id && ymOf(t.date) === M)) continue;
+      if (r.kind === 'gelir') upGelir += r.amount; else bkDuz += r.amount;
+    }
+  }
+  bkKredi = r2(bkKredi); bkDuz = r2(bkDuz); upGelir = r2(upGelir);
+  const kalan = gelir - gider - birikim;
+  return { gelir, nakit, kart, kartTaksit, odenen, bekleyen, bkKredi, bkDuz, upGelir, gider, birikim, oran: gelir > 0 ? birikim / gelir : 0, kalan, kalanSonra: kalan - bekleyen - bkKredi - bkDuz, byCat, kartIt, faiz };
 }
 // Ödenmemiş tüm kart borcu
 function debtCalc() {
@@ -696,7 +709,7 @@ function vOzet() {
     <div class="kpi"><div class="k">Yapılan kart ödemesi</div><div class="n">${fmtTL0(m.odenen)}</div></div>
     <div class="kpi" style="grid-column:1/3"><div class="row"><div><div class="k">Birikime aktarılan</div><div class="n" style="color:#1d4ed8">${fmtTL0(m.birikim)}</div></div><div style="text-align:right"><div class="k">Birikim oranı</div><div class="n">%${Math.round(m.oran * 100)}</div></div></div><div class="mute" style="margin-top:4px">Gelirin yüzde kaçını biriktirdiğin</div></div>
     <div class="kpi dark" style="grid-column:1/3"><div class="k">Kalan (gelir − cepten çıkan − birikim)</div><div class="n">${fmtTL0(kalan)}</div>
-      ${m.bekleyen ? `<div style="font-size:13px;margin-top:6px;color:#fcd34d">Ödenmemiş kart borcu ${fmtTL0(m.bekleyen)} · ödeyince kalan <b style="white-space:nowrap">${fmtTL0(m.kalanSonra)}</b></div>` : ''}</div>
+      ${m.bekleyen || m.bkKredi || m.bkDuz ? `<div style="font-size:13px;margin-top:6px;color:#fcd34d">Bu ay ödenecekler: ${[m.bekleyen ? `kart ${fmtTL0(m.bekleyen)}` : '', m.bkKredi ? `kredi ${fmtTL0(m.bkKredi)}` : '', m.bkDuz ? `düzenli ${fmtTL0(m.bkDuz)}` : ''].filter(Boolean).join(' · ')}<br>Hepsi ödenince kalan <b style="white-space:nowrap">${fmtTL0(m.kalanSonra)}</b></div>` : ''}</div>
   </div>
   ${upcomingBox()}
   ${statusBox()}
@@ -705,7 +718,7 @@ function vOzet() {
       const upcoming = isCur0 ? S.recur.filter(r => r.active && (!r.last || r.last < M) && ymd(M, r.day) > T && (!r.start || r.start <= M)).reduce((t, r) => t + (r.kind === 'gelir' ? r.amount : (card(r.pay) ? 0 : -r.amount)), 0) : 0;
       const loanUp = isCur0 ? (S.loans || []).reduce((t, l) => t + loanSched(l).filter(x => ymOf(x.date) === M && x.date > T && !card(l.pay)).reduce((a, x) => a + x.amt, 0), 0) : 0;
       const cardThis = isCur0 ? cardItems().filter(x => ymOf(x.tx.date) === M && x.due > M && !x.pre).reduce((t, x) => t + x.amt, 0) : 0;
-      const left = m.kalanSonra + upcoming - loanUp - cardThis + m.birikim, pct = Math.max(0, Math.min(1, left / g)), isCur = M === ymOf(today()), daysLeft = isCur ? dim(M) - +today().slice(8) + 1 : 0, spendable = left - g;
+      const left = m.kalanSonra + (isCur0 ? m.upGelir : 0) - cardThis + m.birikim, pct = Math.max(0, Math.min(1, left / g)), isCur = M === ymOf(today()), daysLeft = isCur ? dim(M) - +today().slice(8) + 1 : 0, spendable = left - g;
       return `<div class="row" style="margin-top:8px"><span class="mute">Biriktirilen + tahmini kalan / hedef</span><b style="white-space:nowrap" class="${left >= g ? 'grn' : 'red'}">${fmtTL0(left)} / ${fmtTL0(g)}</b></div>
       <div class="bar"><i class="${left >= g ? '' : 'w'}" style="width:${pct * 100}%"></i></div>
       ${isCur ? `<div style="margin-top:8px">${spendable >= 0 ? spendable < 1 ? 'Hedefe tam ulaştın; bu ay ek harcama payın yok.' : `Hedefi tutturmak için günde en fazla <b>${fmtTL0(spendable / daysLeft)}</b> harcayabilirsin (${daysLeft} gün kaldı).` : `<span class="red">Bu ay hedefin <b>${fmtTL0(-spendable)}</b> gerisindesin.</span>`}</div>` : ''}
