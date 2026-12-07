@@ -16,7 +16,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 #mLabel{min-width:110px;text-align:center;font-weight:600}
 #view{padding:14px 14px calc(env(safe-area-inset-bottom) + 90px)}
 #tabs{position:fixed;bottom:0;left:0;right:0;z-index:6;background:#fff;border-top:1px solid var(--line);
-  display:grid;grid-template-columns:repeat(5,1fr);padding-bottom:env(safe-area-inset-bottom)}
+  display:grid;grid-template-columns:repeat(6,1fr);padding-bottom:env(safe-area-inset-bottom)}
 #tabs button{background:none;border:0;padding:8px 0 10px;display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--mute);font-size:12px}
 #tabs .ic{font-size:20px;line-height:22px}
 #tabs button.on{color:var(--acc);font-weight:700}
@@ -83,3 +83,5 @@ table.st td:last-child{white-space:nowrap}
 #sheetBox{overscroll-behavior:contain}
 .kpi .n,.big{white-space:nowrap}
 .seg button.on.birikim{color:#1d4ed8}
+
+#tabs button{font-size:11px}

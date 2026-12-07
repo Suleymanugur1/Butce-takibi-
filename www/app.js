@@ -59,18 +59,19 @@ function blank() {
   return {
     v: 1,
     cats: DEF_CATS.map(([name, kind]) => ({ id: uid(), name, kind, limit: 0 })),
-    cards: [], accts: [], tx: [], recur: [], assets: [], prices: null, goal: null
+    cards: [], accts: [], loans: [], tx: [], recur: [], assets: [], prices: null, goal: null
   };
 }
 function normalize(d) {
   const b = blank(), A = k => Array.isArray(d[k]) ? d[k].filter(x => x && typeof x === 'object') : b[k];
-  const o = Object.assign(b, d, { v: 1, cards: A('cards'), accts: A('accts'), tx: A('tx'), recur: A('recur'), assets: A('assets'), cats: A('cats') });
+  const o = Object.assign(b, d, { v: 1, loans: A('loans'), cards: A('cards'), accts: A('accts'), tx: A('tx'), recur: A('recur'), assets: A('assets'), cats: A('cats') });
   o.tx = o.tx.filter(t => typeof t.date === 'string' && /^\d{4}-\d\d-\d\d$/.test(t.date) && +t.amount > 0).map(t => Object.assign({ id: uid(), inst: 1, cat: null, note: '', pay: 'nakit', kind: 'gider' }, t, { amount: +t.amount }));
   o.cards = o.cards.filter(c => c.id && c.name).map(c => Object.assign({ cut: 15, due: 25, limit: 0, color: CARD_COLORS[0], per: {} }, c, { per: c.per && typeof c.per === 'object' ? c.per : {} }));
   o.cats = o.cats.filter(c => c.id && c.name && (c.kind === 'gider' || c.kind === 'gelir'));
   const dc = blank().cats;
   if (!o.cats.some(c => c.kind === 'gider') || !o.cats.some(c => c.kind === 'gelir')) o.cats = o.cats.concat(dc.filter(c => !o.cats.some(x => x.kind === c.kind)));
   o.assets = o.assets.filter(a => ASSETS[a.type] && +a.qty > 0);
+  o.loans = o.loans.filter(l => l.id && l.name && +l.amount > 0 && +l.count > 0 && validDate(l.next));
   o.goal = o.goal && +o.goal.amt > 0 ? { amt: +o.goal.amt } : null;
   if (o.prices && (typeof o.prices.items !== 'object' || !o.prices.items || !o.prices.got)) o.prices = null;
   return o;
@@ -192,6 +193,33 @@ function cardItems() {
 function openStmt(c) { return stmtFor(c, today()); }
 
 /* ---------- düzenli ödemeler: açılışta bu aya kadar olanları üretir ---------- */
+/* ---------- Krediler ----------
+   Kredi: aylık taksit, kalan taksit sayısı (count) ve ilk kalan taksitin tarihi (next). k. taksit = next'in ayından k ay sonra, ödeme gününde.
+   Günü gelen taksit kendiliğinden gider olarak kaydedilir (loan alanıyla bağlı); kalan = count − kaydedilen. */
+const loan = id => (S.loans || []).find(l => l.id === id);
+function loanDate(l, k) { return ymd(addM(ymOf(l.next), k), l.day || +l.next.slice(8)); }
+function loanPaidCount(l) { return S.tx.filter(t => t.loan === l.id).length; }
+function loanSched(l) { // kalan (henüz kaydedilmemiş) taksitler
+  if (l.closed) return [];
+  const done = loanPaidCount(l), out = [];
+  for (let k = done; k < l.count; k++) out.push({ k, date: loanDate(l, k), amt: l.amount });
+  return out;
+}
+function runLoans() {
+  let made = 0; const T = today();
+  for (const l of S.loans || []) {
+    if (l.closed) continue;
+    let k = loanPaidCount(l);
+    while (k < l.count && loanDate(l, k) <= T) {
+      S.tx.push({ id: uid(), kind: 'gider', amount: l.amount, date: loanDate(l, k), cat: kredCat().id, pay: l.pay || 'nakit', inst: 1, note: `${l.name} taksit ${l.paid0 + k + 1}/${l.paid0 + l.count}`, loan: l.id });
+      k++; made++;
+    }
+  }
+  if (made) save();
+  return made;
+}
+const kredCat = () => { let c = S.cats.find(x => x.sys === 'kredi') || S.cats.find(x => x.kind === 'gider' && x.name === 'Kredi'); if (!c) { c = { id: uid(), name: 'Kredi', kind: 'gider', limit: 0 }; S.cats.push(c); } if (!c.sys) c.sys = 'kredi'; return c; };
+function loanRemain(l) { return r2(loanSched(l).reduce((a, x) => a + x.amt, 0)); }
 function runRecurring() {
   const cur = ymOf(today()); let made = 0, fixed = false;
   for (const r of S.recur) {
@@ -260,7 +288,7 @@ function limitCheck(catId, M) {
 }
 
 /* ---------- arayüz altyapısı ---------- */
-let TAB = 'ekle', MONTH = ymOf(today()), EDIT = null;
+let TAB = 'ozet', MONTH = ymOf(today()), EDIT = null;
 let form = { kind: 'gider', cat: null, pay: 'nakit', inst: 1, date: today(), note: '', amount: '' };
 
 function toast(msg, warn) {
@@ -281,7 +309,7 @@ function go(tab) {
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === navTab));
   $('#monthnav').hidden = !(tab === 'ozet' || tab === 'islemler');
   $('#mLabel').textContent = ymLabel(MONTH);
-  ({ ayarlar: vAyarlar, ekle: vEkle, ozet: vOzet, kartlar: vKartlar, birikim: vBirikim, diger: vDiger, islemler: vIslemler, duzenli: vDuzenli, kategoriler: vKategoriler, yedek: vYedek })[tab]();
+  ({ krediler: vKrediler, ayarlar: vAyarlar, ekle: vEkle, ozet: vOzet, kartlar: vKartlar, birikim: vBirikim, diger: vDiger, islemler: vIslemler, duzenli: vDuzenli, kategoriler: vKategoriler, yedek: vYedek })[tab]();
   window.scrollTo(0, 0);
 }
 $$('#tabs button').forEach(b => b.onclick = () => { if (b.dataset.tab === 'ekle' && !EDIT) resetForm(); go(b.dataset.tab); });
@@ -358,7 +386,7 @@ function vEkle() {
   $('#saveTx').onclick = saveTx;
   if (EDIT) {
     $('#cancelEd').onclick = () => { resetForm(); vEkle(); };
-    $('#delTx').onclick = () => { if (confirmDel()) { S.assets = S.assets.filter(a => a.txId !== EDIT); S.tx = S.tx.filter(t => t.id !== EDIT); save(); toast('Silindi'); resetForm(); vEkle(); } };
+    $('#delTx').onclick = () => { const lt = S.tx.find(t => t.id === EDIT); if (lt && lt.loan) { toast('Kredi taksiti silinemez; tutarını düzeltebilir ya da krediyi Kartlar sekmesinden düzenleyebilirsin', true); return; } if (confirmDel()) { S.assets = S.assets.filter(a => a.txId !== EDIT); S.tx = S.tx.filter(t => t.id !== EDIT); save(); toast('Silindi'); resetForm(); vEkle(); } };
   }
   bindRecent();
   preview();
@@ -568,27 +596,29 @@ function catDetail(id) {
 }
 /* ---------- Borç erime ---------- */
 function erimeBox() {
-  if (!S.cards.length) return '';
+  if (!S.cards.length && !(S.loans || []).length) return '';
   idx();
   const unpaid = [];
   for (const c of S.cards) for (const ym of new Set(cardItems().filter(x => x.c === c).map(x => x.stmt))) { const r = stmtRemain(c, ym); if (r > 0.004) unpaid.push({ c, ym, r, due: ymOf(dueDate(c, ym)) }); }
+  for (const l of S.loans || []) for (const x of loanSched(l)) unpaid.push({ c: null, loan: l, ym: ymOf(x.date), r: x.amt, due: ymOf(x.date) });
   const total = unpaid.reduce((a, u) => a + u.r, 0);
-  if (total < 0.01) return `<div class="box"><h3>Borç ne zaman biter?</h3><div class="empty">Ödenmemiş kart borcu yok ✓</div></div>`;
+  if (total < 0.01) return `<div class="box"><h3>Borç ne zaman biter?</h3><div class="empty">Ödenmemiş kart ve kredi borcu yok ✓</div></div>`;
   const cur = ymOf(today()), lastDue = unpaid.map(u => u.due).sort().pop();
   const start = unpaid.map(u => u.due).sort()[0] < cur ? unpaid.map(u => u.due).sort()[0] : cur;
-  const months = []; for (let y = start; y <= lastDue && months.length < 36; y = addM(y, 1)) months.push(y);
+  const months = []; for (let y = start; y <= lastDue && months.length < 120; y = addM(y, 1)) months.push(y);
   const pts = months.map(y => ({ y, d: total - unpaid.filter(u => u.due <= y).reduce((a, u) => a + u.r, 0) }));
   const W = 300, H = 120, n = pts.length, mx = total;
   const X = i => 10 + (n > 1 ? i * (W - 20) / (n - 1) : (W - 20) / 2), Yv = v => 100 - v / mx * 85;
   const line = [`10,${Yv(total)}`].concat(pts.map((p, i) => `${X(i)},${Yv(p.d)}`)).join(' ');
   const step = Math.max(1, Math.ceil(n / 6));
   const perCard = S.cards.map(c => {
-    const us = unpaid.filter(u => u.c === c); if (!us.length) return null;
+    const us = unpaid.filter(u => u.c && u.c === c); if (!us.length) return null;
     const o = openStmt(c), running = S.tx.filter(t => t.pay === c.id && t.kind === 'gider' && t.inst > 1).map(t => cardItems().filter(x => x.tx === t && x.stmt >= o).length).filter(k => k > 0);
     return { c, rem: us.reduce((a, u) => a + u.r, 0), left: running.length ? Math.max(...running) : 0, last: us.map(u => u.due).sort().pop() };
   }).filter(Boolean);
+  for (const l of S.loans || []) { const sc = loanSched(l); if (sc.length) perCard.push({ c: { name: l.name }, rem: loanRemain(l), left: sc.length, last: ymOf(sc[sc.length - 1].date) }); }
   return `<div class="box"><h3>Borç ne zaman biter?</h3>
-    <div class="mute">Yeni harcama yapmazsan ve ekstreleri tam ödersen toplam kart borcun:</div>
+    <div class="mute">Yeni harcama yapmazsan ve ekstreleri tam ödersen toplam kart${(S.loans || []).length ? ' ve kredi' : ''} borcun:</div>
     <svg viewBox="0 0 ${W} ${H + 8}" width="100%" height="${H + 8}" style="margin-top:6px">
       <polygon points="10,100 ${line} ${X(n - 1)},100" fill="#0f1b2d" opacity=".08"/>
       <polyline points="${line}" fill="none" stroke="#0f1b2d" stroke-width="2"/>
@@ -596,10 +626,39 @@ function erimeBox() {
       <text x="12" y="${Yv(total) - 4}" font-size="9" fill="#111827">${fmtTL0(total)}</text>
     </svg>
     <div style="margin-top:4px">Borç <b>${ymLabel(lastDue)}</b> son ödemesiyle sıfırlanıyor.</div>
-    <table class="st" style="margin-top:8px"><tr><td class="mute">Kart</td><td class="mute" style="text-align:right">Kalan · taksit · bitiş</td></tr>
+    <table class="st" style="margin-top:8px"><tr><td class="mute">Kart / kredi</td><td class="mute" style="text-align:right">Kalan · taksit · bitiş</td></tr>
       ${perCard.map(p => `<tr><td>${esc(p.c.name)}</td><td>${fmtTL0(p.rem)} · ${p.left ? p.left + ' ay' : 'tek çekim'} · ${ymShort(p.last)} ${p.last.slice(2, 4)}</td></tr>`).join('')}
     </table>
   </div>`;
+}
+function statusBox() {
+  const val = a => { const pr = priceOf(a.type, (a.dir || 'var') === 'borc' ? 'sell' : 'buy'); return pr == null ? 0 : a.qty * pr; };
+  const bir = S.assets.filter(a => (a.dir || 'var') === 'var').reduce((t, a) => t + val(a), 0);
+  const alac = S.assets.filter(a => a.dir === 'alacak').reduce((t, a) => t + val(a), 0), aborc = S.assets.filter(a => a.dir === 'borc').reduce((t, a) => t + val(a), 0);
+  const kart = debtCalc().total, kredi = (S.loans || []).reduce((t, l) => t + loanRemain(l), 0);
+  const kmh = (S.accts || []).reduce((t, a) => t + acctBal(a, today()), 0);
+  if (!bir && !kart && !kredi && !kmh && !alac && !aborc) return '';
+  const net = bir + alac + kmh - kart - kredi - aborc;
+  const row = (l, v, cls) => v ? `<tr><td>${l}</td><td class="${cls || ''}">${fmtTL0(v)}</td></tr>` : '';
+  return `<div class="box"><h3>Genel durum</h3><table class="st">
+    ${row('Birikim (altın, döviz, TL)', bir, 'grn')}${row('Alacaklar', alac, 'grn')}${(S.accts || []).length ? `<tr><td>Esnek hesap bakiyesi</td><td class="${kmh < 0 ? 'red' : 'grn'}">${fmtTL0(kmh)}</td></tr>` : ''}
+    ${row('Kart borcu', kart ? -kart : 0, 'red')}${row('Kredi borcu', kredi ? -kredi : 0, 'red')}${row('Kişilere borç', aborc ? -aborc : 0, 'red')}
+    <tr><td><b>Net durum</b></td><td class="${net >= 0 ? 'grn' : 'red'}"><b>${fmtTL0(net)}</b></td></tr></table>
+    <div class="mute" style="margin-top:6px">Birikimler alış fiyatıyla; kart ve kredi borcu kalan tutarlarla.</div></div>`;
+}
+function upcomingBox() {
+  const T = today(), lim = (() => { const [y, m, d] = T.split('-').map(Number), x = new Date(y, m - 1, d + 35); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`; })();
+  const rows = [];
+  for (const c of S.cards) { const o = openStmt(c); for (let k = -12; k <= 1; k++) { const ym = addM(o, k), rem = stmtRemain(c, ym); if (rem < 0.01) continue; const d = dueDate(c, ym); if (d <= lim) rows.push({ n: c.name, s: `${ymShort(ym)} ekstresi`, d, a: rem, late: d < T }); } }
+  for (const l of S.loans || []) for (const x of loanSched(l)) if (x.date <= lim) rows.push({ n: l.name, s: 'kredi taksiti', d: x.date, a: x.amt });
+  for (const r of S.recur) { if (!r.active || r.kind !== 'gider') continue; for (const ym of [ymOf(T), addM(ymOf(T), 1)]) { if (r.last && r.last >= ym) continue; if (r.start && r.start > ym) continue; const d = ymd(ym, r.day); if (d > T && d <= lim) rows.push({ n: r.name, s: 'düzenli ödeme', d, a: r.amount }); } }
+  rows.sort((a, b) => a.d.localeCompare(b.d));
+  if (!rows.length) return '';
+  const days = d => { const t = Math.round((new Date(d) - new Date(T)) / 864e5); return t < 0 ? `<span class="red">${-t} gün gecikti</span>` : t === 0 ? '<span class="red">bugün</span>' : t === 1 ? '<span class="amb">yarın</span>' : t <= 3 ? `<span class="amb">${t} gün</span>` : `${t} gün`; };
+  const sum = rows.reduce((a, r) => a + r.a, 0);
+  return `<div class="box"><div class="row"><h3 style="margin:0">Yaklaşan ödemeler</h3><span class="mute">5 hafta · ${fmtTL0(sum)}</span></div>
+    <table class="st" style="margin-top:6px">${rows.slice(0, 8).map(r => `<tr><td>${esc(r.n)} <span class="mute">${r.s}</span><div class="mute">${dLabel(r.d)} · ${days(r.d)}</div></td><td>${fmtTL0(r.a)}</td></tr>`).join('')}</table>
+    ${rows.length > 8 ? `<div class="mute">+${rows.length - 8} ödeme daha</div>` : ''}</div>`;
 }
 function vOzet() {
   const M = MONTH, m = monthCalc(M), debt = debtCalc();
@@ -634,11 +693,14 @@ function vOzet() {
     <div class="kpi dark" style="grid-column:1/3"><div class="k">Kalan (gelir − cepten çıkan − birikim)</div><div class="n">${fmtTL0(kalan)}</div>
       ${m.bekleyen ? `<div style="font-size:13px;margin-top:6px;color:#fcd34d">Ödenmemiş kart borcu ${fmtTL0(m.bekleyen)} · ödeyince kalan <b style="white-space:nowrap">${fmtTL0(m.kalanSonra)}</b></div>` : ''}</div>
   </div>
+  ${upcomingBox()}
+  ${statusBox()}
   <div class="box"><div class="row"><h3 style="margin:0">Birikim hedefi</h3><button class="link" id="goalBtn">${S.goal && S.goal.amt ? 'Değiştir' : 'Hedef koy'}</button></div>
     ${S.goal && S.goal.amt ? (() => { const g = S.goal.amt, T = today(), isCur0 = M === ymOf(T);
       const upcoming = isCur0 ? S.recur.filter(r => r.active && (!r.last || r.last < M) && ymd(M, r.day) > T && (!r.start || r.start <= M)).reduce((t, r) => t + (r.kind === 'gelir' ? r.amount : (card(r.pay) ? 0 : -r.amount)), 0) : 0;
+      const loanUp = isCur0 ? (S.loans || []).reduce((t, l) => t + loanSched(l).filter(x => ymOf(x.date) === M && x.date > T && !card(l.pay)).reduce((a, x) => a + x.amt, 0), 0) : 0;
       const cardThis = isCur0 ? cardItems().filter(x => ymOf(x.tx.date) === M && x.due > M && !x.pre).reduce((t, x) => t + x.amt, 0) : 0;
-      const left = m.kalanSonra + upcoming - cardThis + m.birikim, pct = Math.max(0, Math.min(1, left / g)), isCur = M === ymOf(today()), daysLeft = isCur ? dim(M) - +today().slice(8) + 1 : 0, spendable = left - g;
+      const left = m.kalanSonra + upcoming - loanUp - cardThis + m.birikim, pct = Math.max(0, Math.min(1, left / g)), isCur = M === ymOf(today()), daysLeft = isCur ? dim(M) - +today().slice(8) + 1 : 0, spendable = left - g;
       return `<div class="row" style="margin-top:8px"><span class="mute">Biriktirilen + tahmini kalan / hedef</span><b style="white-space:nowrap" class="${left >= g ? 'grn' : 'red'}">${fmtTL0(left)} / ${fmtTL0(g)}</b></div>
       <div class="bar"><i class="${left >= g ? '' : 'w'}" style="width:${pct * 100}%"></i></div>
       ${isCur ? `<div style="margin-top:8px">${spendable >= 0 ? spendable < 1 ? 'Hedefe tam ulaştın; bu ay ek harcama payın yok.' : `Hedefi tutturmak için günde en fazla <b>${fmtTL0(spendable / daysLeft)}</b> harcayabilirsin (${daysLeft} gün kaldı).` : `<span class="red">Bu ay hedefin <b>${fmtTL0(-spendable)}</b> gerisindesin.</span>`}</div>` : ''}
@@ -658,6 +720,7 @@ function vOzet() {
       <div style="text-align:right"><div class="mute">Taksitli kısım</div><div class="big">%${pctT}</div></div></div>
     <div class="bar"><i style="width:${pctT}%;background:var(--navy)"></i></div>
     <div class="mute" style="margin-top:6px">${fmtTL0(debt.taksit)} taksitli · ${fmtTL0(debt.total - debt.taksit)} tek çekim</div>
+    ${(S.loans || []).length ? `<div class="row" style="margin-top:8px"><span>Kredi borcu (kalan taksitler)</span><b>${fmtTL((S.loans || []).reduce((a, l) => a + loanRemain(l), 0))}</b></div>` : ''}
     <table class="st" style="margin-top:10px">
       <tr><td>Son ödemesi ${ymLabel(M)} olan ekstreler</td><td>${fmtTL(m.kart)}</td></tr>
       <tr><td>…bunun taksitli kısmı</td><td>${fmtTL(m.kartTaksit)} (%${pctM})</td></tr>
@@ -715,6 +778,81 @@ function vIslemler() {
 }
 
 /* ---------- KARTLAR ---------- */
+function loanBlock() {
+  const ls = S.loans || []; if (!ls.length) return '';
+  return ls.map(l => {
+    const sch = loanSched(l), done = loanPaidCount(l), tot = l.paid0 + l.count, paidAll = l.paid0 + done, rem = loanRemain(l), nx = sch[0];
+    const pct = tot ? paidAll / tot : 0, end = sch.length ? sch[sch.length - 1].date : null;
+    return `<div class="box"><div class="cardhead" style="background:#3f3a2e">
+      <div class="row"><b style="font-size:17px">${esc(l.name)}</b><button class="btn sm" style="background:rgba(255,255,255,.18);color:#fff" data-le="${l.id}">Düzenle</button></div>
+      <div class="row" style="margin-top:10px"><div><div style="font-size:12px;opacity:.75">Kalan borç (taksitler)</div><div class="big">${fmtTL(rem)}</div></div>
+      <div style="text-align:right"><div style="font-size:12px;opacity:.75">Aylık taksit</div><div style="font-weight:700">${fmtTL0(l.amount)}</div></div></div></div>
+      ${l.closed ? '<div class="hint">Kapatıldı.</div>' : `<div class="row"><span>${paidAll}/${tot} taksit ödendi</span><span class="mute">${sch.length} kaldı</span></div>
+      <div class="bar"><i style="width:${pct * 100}%"></i></div>
+      ${nx ? `<table class="st" style="margin-top:8px"><tr><td>Sonraki taksit</td><td>${dLabelY(nx.date)}</td></tr><tr><td>Son taksit</td><td>${ymLabel(ymOf(end))}</td></tr><tr><td>Ödeme yeri</td><td>${esc(payName(l.pay || 'nakit'))}</td></tr></table>` : '<div class="hint">Tüm taksitler ödendi ✓</div>'}`}
+      <div class="mute" style="margin-top:6px">Taksit günü gelince ödeme kendiliğinden gider olarak kaydedilir (Kredi kategorisi). Tutarı farklı çıkan bir taksiti “Tüm işlemler”den düzeltebilirsin.</div>
+    </div>`;
+  }).join('');
+}
+function vKrediler() {
+  const ls = S.loans || [], act = ls.filter(l => !l.closed && loanSched(l).length);
+  const totRem = ls.reduce((a, l) => a + loanRemain(l), 0), monthly = act.reduce((a, l) => a + l.amount, 0);
+  const nexts = act.map(l => ({ l, x: loanSched(l)[0] })).sort((a, b) => a.x.date.localeCompare(b.x.date));
+  const end = act.length ? act.map(l => { const sc = loanSched(l); return sc[sc.length - 1].date; }).sort().pop() : null;
+  $('#view').innerHTML = (ls.length ? `<div class="kpis">
+    <div class="kpi dark" style="grid-column:1/3"><div class="k">Toplam kredi borcu (kalan taksitler)</div><div class="n">${fmtTL(totRem)}</div></div>
+    <div class="kpi"><div class="k">Aylık toplam taksit</div><div class="n">${fmtTL0(monthly)}</div></div>
+    <div class="kpi"><div class="k">Son taksit</div><div class="n">${end ? ymShort(ymOf(end)) + ' ' + end.slice(0, 4) : '—'}</div></div></div>
+    ${nexts.length ? `<div class="box"><h3>Sıradaki taksitler</h3><table class="st">${nexts.map(n => `<tr><td>${esc(n.l.name)}<div class="mute">${dLabelY(n.x.date)}</div></td><td>${fmtTL(n.x.amt)}</td></tr>`).join('')}</table></div>` : ''}` : '')
+    + loanBlock()
+    + (ls.length ? '' : `<div class="box"><div class="empty">Henüz kredi yok.<br>İhtiyaç, taşıt, konut kredilerini ekle; taksitler her ay kendiliğinden işlensin, kalan borç ve bitiş tarihi görünsün.</div></div>`)
+    + `<button class="btn" id="nl">＋ Kredi ekle</button>`;
+  $('#nl').onclick = () => loanSheet(null);
+  $$('[data-le]').forEach(b => b.onclick = () => loanSheet(b.dataset.le));
+}
+function loanSheet(id) {
+  const l = id ? loan(id) : { name: '', amount: '', count: '', paid0: 0, next: '', day: '', pay: 'nakit' };
+  const accts = S.accts || [];
+  const nextDef = l.next || (() => { const t = today(); return t; })();
+  openSheet(`<h2>${id ? 'Krediyi düzenle' : 'Kredi ekle'}</h2>
+    <div class="lbl" style="margin-top:0">Ad</div><input class="fld" id="ln" placeholder="ör. İhtiyaç kredisi – Ziraat" value="${esc(l.name)}">
+    <div class="grid2"><div><div class="lbl">Aylık taksit ₺</div><input class="fld" id="la" inputmode="decimal" value="${l.amount ? fmtN(l.amount) : ''}"></div>
+    <div><div class="lbl">Kalan taksit sayısı</div><input class="fld" id="lc" inputmode="numeric" value="${id ? l.count - loanPaidCount(l) : ''}"></div></div>
+    <div class="grid2"><div><div class="lbl">Sonraki taksit tarihi</div><input type="date" min="2000-01-01" max="2099-12-31" class="fld" id="lx" value="${id ? (loanSched(l)[0] || {}).date || l.next : nextDef}"></div>
+    <div><div class="lbl">Ödenmiş taksit (bilgi)</div><input class="fld" id="lp" inputmode="numeric" value="${id ? l.paid0 + loanPaidCount(l) : ''}" placeholder="ör. 6"></div></div>
+    <div class="lbl">Para nereden çıkıyor</div><div class="chips" id="lpay"></div>
+    <div class="mute" style="margin-top:6px">Taksit her ay, sonraki taksit tarihindeki gün kesilir. Ödenmiş taksit sayısı yalnız ilerlemeyi göstermek için.</div>
+    <button class="btn" id="ls">Kaydet</button>
+    ${id ? `<button class="btn sec" id="lclose">${l.closed ? 'Yeniden aç' : 'Erken kapattım (kalan taksitleri iptal et)'}</button><button class="btn danger" id="lx2">Krediyi sil</button>` : ''}`, box => {
+    let pay = l.pay || 'nakit';
+    const draw = () => { $('#lpay', box).innerHTML = `<button class="chip ${pay === 'nakit' ? 'on' : ''}" data-id="nakit">Nakit / Banka</button>` + accts.map(a => `<button class="chip ${a.id === pay ? 'on' : ''}" data-id="${a.id}">${esc(a.name)}</button>`).join(''); $$('#lpay .chip', box).forEach(b => b.onclick = () => { pay = b.dataset.id; draw(); }); };
+    draw();
+    $('#ls', box).onclick = () => {
+      const name = $('#ln', box).value.trim(), amount = r2(parseAmount($('#la', box).value)), cnt = parseInt($('#lc', box).value), nx = $('#lx', box).value, p0 = parseInt($('#lp', box).value) || 0;
+      if (!name) { toast('Kredinin adını gir', true); return; }
+      if (!(amount > 0)) { toast('Aylık taksiti gir', true); return; }
+      if (!(cnt >= 0 && cnt <= 600)) { toast('Kalan taksit sayısını gir', true); return; }
+      if (!validDate(nx)) { toast('Sonraki taksit tarihini seç', true); return; }
+      if (id) {
+        const done = loanPaidCount(l);
+        // geçmişte kaydedilmiş taksitler kalır; kalan plan yeni bilgilerle baştan kurulur
+        Object.assign(l, { name, amount, pay, day: +nx.slice(8), paid0: Math.max(0, p0 - done), next: ymd(addM(ymOf(nx), -done), +nx.slice(8)), count: done + cnt });
+      } else {
+        S.loans = S.loans || [];
+        S.loans.push({ id: uid(), name, amount, pay, day: +nx.slice(8), paid0: Math.max(0, p0), next: nx, count: cnt });
+      }
+      kredCat(); save(); const n = runLoans(); closeSheet(); toast(n ? `Kaydedildi · ${n} taksit işlendi` : 'Kredi kaydedildi'); go('krediler');
+    };
+    if (id) {
+      $('#lclose', box).onclick = () => { l.closed = !l.closed; save(); closeSheet(); go('krediler'); };
+      $('#lx2', box).onclick = () => {
+        const n = S.tx.filter(t => t.loan === id).length;
+        if (!window.confirm(n ? `Krediyi silince işlenmiş ${n} taksit kaydı da silinsin mi? (İptal: vazgeç)` : 'Kredi silinsin mi?')) return;
+        S.tx = S.tx.filter(t => t.loan !== id); S.loans = S.loans.filter(x => x.id !== id); save(); closeSheet(); go('krediler');
+      };
+    }
+  });
+}
 function acctBlock() {
   const cur = ymOf(today());
   return (S.accts || []).map(a => {
@@ -791,6 +929,7 @@ function bindAccts() {
   $$('[data-dep]').forEach(b => b.onclick = () => depositSheet(b.dataset.dep));
   $$('[data-fz]').forEach(b => b.onclick = () => { const [id, ym] = b.dataset.fz.split('|'); interestSheet(id, ym); });
   if ($('#na2')) $('#na2').onclick = () => acctSheet(null);
+
 }
 function vKartlar() {
   const addBtns = `<div class="grid2"><button class="btn sec" id="nc">＋ Kart ekle</button><button class="btn sec" id="na2">＋ Esnek hesap</button></div>`;
@@ -1131,7 +1270,7 @@ function vYedek() {
     <button class="btn sec" id="csv">Excel dosyası oluştur</button></div>
   <div class="box"><h3>Geri yükle</h3><div class="mute">Yedek dosyasını seçince buradaki mevcut verilerin yerine geçer.</div>
     <button class="btn sec" id="im">Yedek dosyası seç</button></div>
-  <div class="box"><h3>Özet</h3><table class="st"><tr><td>İşlem</td><td>${S.tx.length}</td></tr><tr><td>Kart</td><td>${S.cards.length}</td></tr><tr><td>Esnek hesap</td><td>${(S.accts || []).length}</td></tr><tr><td>Düzenli kayıt</td><td>${S.recur.length}</td></tr><tr><td>Varlık</td><td>${S.assets.length}</td></tr></table></div>`;
+  <div class="box"><h3>Özet</h3><table class="st"><tr><td>İşlem</td><td>${S.tx.length}</td></tr><tr><td>Kart</td><td>${S.cards.length}</td></tr><tr><td>Esnek hesap</td><td>${(S.accts || []).length}</td></tr><tr><td>Kredi</td><td>${(S.loans || []).length}</td></tr><tr><td>Düzenli kayıt</td><td>${S.recur.length}</td></tr><tr><td>Varlık</td><td>${S.assets.length}</td></tr></table></div>`;
   $('#back').onclick = () => go('diger');
   $('#ex').onclick = exportData;
   $('#csv').onclick = exportCSV;
@@ -1230,7 +1369,7 @@ async function _scheduleNotifs(ask) {
     const pend = await L.getPending();
     const pendIds = (pend.notifications || []).map(x => x.id).filter(id => id !== 999);
     if (!n.on) { if (pendIds.length) await L.cancel({ notifications: pendIds.map(id => ({ id })) }); return; }
-    const hasCards = S.cards.length > 0;
+    const hasCards = S.cards.length > 0 || (S.loans || []).length > 0;
     if (!hasCards && !S.tx.length) return;
     if (!(await notifPerm(ask || !notifAsked))) { notifAsked = true; return; }
     notifAsked = true;
@@ -1243,6 +1382,13 @@ async function _scheduleNotifs(ask) {
         const due = dueDate(c, ym), dDue = at(due, 9, 30), [yy, mm, dd] = due.split('-').map(Number), dPre = new Date(yy, mm - 1, dd - n.days, 10, 0);
         if (dPre.getTime() > now && dPre.getTime() < lim) list.push({ id: nid(c.id + ym + 'p'), title: `${c.name}: son ödeme ${n.days} gün sonra`, body: `${ymLabel(ym)} ekstresi · ödenecek ${fmtTL(rem)} · son gün ${dLabelY(due)}`, schedule: { at: dPre, allowWhileIdle: true } });
         if (dDue.getTime() > now && dDue.getTime() < lim) list.push({ id: nid(c.id + ym + 'd'), title: `${c.name}: bugün son ödeme günü`, body: `${ymLabel(ym)} ekstresi · ödenecek ${fmtTL(rem)}`, schedule: { at: dDue, allowWhileIdle: true } });
+      }
+    }
+    for (const l of S.loans || []) {
+      for (const x of loanSched(l).slice(0, 3)) {
+        const [yy, mm, dd] = x.date.split('-').map(Number), dPre = new Date(yy, mm - 1, dd - n.days, 10, 0), dDay = new Date(yy, mm - 1, dd, 9, 30);
+        if (dPre.getTime() > now && dPre.getTime() < lim) list.push({ id: nid(l.id + x.date + 'p'), title: `${l.name}: taksit ${n.days} gün sonra`, body: `${fmtTL(x.amt)} · ${dLabelY(x.date)}`, schedule: { at: dPre, allowWhileIdle: true } });
+        if (dDay.getTime() > now && dDay.getTime() < lim) list.push({ id: nid(l.id + x.date + 'd'), title: `${l.name}: bugün kredi taksiti`, body: `${fmtTL(x.amt)} hesabından çekilecek`, schedule: { at: dDay, allowWhileIdle: true } });
       }
     }
     if (S.tx.length >= 5) {
@@ -1267,6 +1413,7 @@ function widgetSnap() {
       dues.push({ n: c.name, d: dueDate(c, ym), a: fmtTL0(rem), r: rem });
     }
   }
+  for (const l of S.loans || []) { const nx = loanSched(l)[0]; if (nx) dues.push({ n: l.name, d: nx.date, a: fmtTL0(nx.amt), r: 0, loan: 1 }); }
   dues.sort((a, b) => a.d.localeCompare(b.d));
   const T = today(), late = dues.filter(x => x.d < T), up = dues.filter(x => x.d >= T);
   const pick = up.slice(0, late.length ? 2 : 3);
@@ -1317,7 +1464,7 @@ function dayRollover() {
   return true;
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && dayRollover() && $('#sheet').hidden) { runRecurring(); go(TAB); pushWidget(); } });
-setInterval(() => { if (dayRollover() && $('#sheet').hidden) { runRecurring(); go(TAB); pushWidget(); scheduleNotifs(); } }, 60000);
+setInterval(() => { if (dayRollover() && $('#sheet').hidden) { runRecurring(); runLoans(); go(TAB); pushWidget(); scheduleNotifs(); } }, 60000);
 /* ---------- Android geri tuşu ---------- */
 function setupNative() {
   const C = window.Capacitor; if (!C || !C.Plugins || !C.Plugins.App) return;
@@ -1325,22 +1472,22 @@ function setupNative() {
     if (locked) return C.Plugins.App.minimizeApp();
     if (!$('#sheet').hidden) return closeSheet();
     if (['islemler', 'duzenli', 'kategoriler', 'yedek', 'ayarlar'].includes(TAB)) return go('diger');
-    if (TAB !== 'ekle') { resetForm(); return go('ekle'); }
+    if (TAB !== 'ozet') { if (EDIT) resetForm(); return go('ozet'); }
     C.Plugins.App.exitApp();
   });
-  C.Plugins.App.addListener('resume', () => { const dc = dayRollover(), made = runRecurring(); if ((dc || made) && $('#sheet').hidden) go(TAB); pushWidget(); scheduleNotifs(); if (Date.now() - pausedAt > 30000) unlock(); });
+  C.Plugins.App.addListener('resume', () => { const dc = dayRollover(), made = runRecurring() + runLoans(); if ((dc || made) && $('#sheet').hidden) go(TAB); pushWidget(); scheduleNotifs(); if (Date.now() - pausedAt > 30000) unlock(); });
   C.Plugins.App.addListener('pause', () => { pausedAt = Date.now(); });
   C.Plugins.App.addListener('appUrlOpen', e => route(e.url));
   C.Plugins.App.getLaunchUrl().then(r => r && route(r.url)).catch(() => { });
 }
 
 /* ---------- başlat ---------- */
-runRecurring();
+runRecurring(); runLoans();
 setupNative();
 unlock();
 setTimeout(() => { if (!locked) scheduleNotifs(); }, 2500);
 setTimeout(pushWidget, 1200);
-go('ekle');
+go('ozet');
 if (!S.prices || Date.now() - S.prices.got > 30 * 60 * 1000) fetchPrices(false);
 
 // test için dışa aç
