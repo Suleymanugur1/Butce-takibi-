@@ -62,7 +62,7 @@ function blank() {
   return {
     v: 1,
     cats: DEF_CATS.map(([name, kind]) => ({ id: uid(), name, kind, limit: 0 })),
-    cards: [], accts: [], loans: [], tx: [], recur: [], assets: [], prices: null, goal: null, zoom: 1
+    cards: [], accts: [], loans: [], tx: [], recur: [], assets: [], prices: null, goal: null, zoom: 1, theme: 'auto'
   };
 }
 function normalize(d) {
@@ -94,6 +94,7 @@ function normalize(d) {
   o.tx = o.tx.filter(t => okId(t) && KINDS.includes(t.kind) && +t.amount < 1e12).map(t => Object.assign({}, t, { note: Str(t.note, ''), cat: o.cats.some(c => c.id === t.cat) ? t.cat : null, inst: Math.round(N(t.inst, 1, 120, 1)), atype: t.kind === 'birikim' ? (ASSETS[t.atype] ? t.atype : 'TL') : undefined, qty: t.kind === 'birikim' ? N(t.qty, 0, 1e12, 0) : undefined, stmt: /^\d{4}-\d\d$/.test(t.stmt) ? t.stmt : undefined, card: ID.test(String(t.card)) ? t.card : undefined, recur: ID.test(String(t.recur)) ? t.recur : undefined, loan: ID.test(String(t.loan)) ? t.loan : undefined, faiz: /^\d{4}-\d\d$/.test(t.faiz) ? t.faiz : undefined, cfz: /^\d{4}-\d\d$/.test(t.cfz) ? t.cfz : undefined, paidBefore: validDate(t.paidBefore) ? t.paidBefore : undefined, pay: pays.has(t.pay) ? t.pay : 'nakit' })).filter(t => !(t.kind === 'odeme' && !t.stmt));
   o.assets = o.assets.filter(okId).map(a => Object.assign({}, a, { qty: N(a.qty, 0, 1e12, 0), cost: N(a.cost, 0, 1e12, 0), date: validDate(a.date) ? a.date : '', dir: ['var', 'borc', 'alacak'].includes(a.dir) ? a.dir : 'var', kisi: Str(a.kisi, ''), note: Str(a.note, ''), txId: ID.test(String(a.txId)) ? a.txId : undefined })).filter(a => a.qty > 0);
   o.zoom = [1, 1.12, 1.25].includes(+o.zoom) ? +o.zoom : 1;
+  o.theme = ['auto', 'light', 'dark'].includes(o.theme) ? o.theme : 'auto';
   if (o.prices) { const it = {}; for (const k of Object.keys(ASSETS)) { const p = o.prices.items[k]; if (p && +p.buy > 0 && +p.sell > 0 && +p.buy < 1e7) it[k] = { buy: +p.buy, sell: +p.sell, ch: Number.isFinite(+p.ch) ? +p.ch : 0 }; } o.prices = { at: Str(o.prices.at, ''), got: N(o.prices.got, 0, 1e15, 0), items: it }; }
   return o;
 }
@@ -615,13 +616,44 @@ function saveTx() {
   resetForm(); Object.assign(form, keep, { inst: 1, pay: 'nakit', cat: null });
   vEkle();
 }
+const ICP = {
+  cart: '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2 2h3l2.7 12.4a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.6L21 7H6"/>',
+  food: '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/>',
+  car: '<path d="M5 17H3v-5l2-5h14l2 5v5h-2"/><circle cx="7.5" cy="17" r="2"/><circle cx="16.5" cy="17" r="2"/><path d="M9.5 17h5"/>',
+  home: '<path d="M3 10.5 12 3l9 7.5V21H3z"/><path d="M9 21v-6h6v6"/>',
+  bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="m7 22-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>',
+  heart: '<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 12 5 5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7z"/>',
+  shirt: '<path d="M20.4 6.6 16 3a4 4 0 0 1-8 0L3.6 6.6l1.9 4 2.5-1V21h8V9.6l2.5 1z"/>',
+  star: '<path d="m12 2 3 6.5 7 .8-5.2 4.8 1.4 7L12 17.6 5.8 21l1.4-7L2 9.3l7-.8z"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+  bank: '<path d="M3 21h18M5 21V10M19 21V10M9 21V10M15 21V10M2 10l10-7 10 7z"/>',
+  pct: '<path d="M19 5 5 19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/>',
+  wallet: '<path d="M20 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15v14H5a2 2 0 0 1-2-2V5"/><path d="M16 14h.01"/>',
+  gem: '<path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20"/>',
+  card: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
+  swap: '<path d="M7 7h13l-4-4M17 17H4l4 4"/>',
+  plus: '<circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/>',
+  tag: '<path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.8 8.8a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+  q: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>'
+};
+const ICK = [[/devreden|devir/i, 'card'], [/market|bakkal|gıda|manav|kasap/i, 'cart'], [/yemek|restoran|kafe|kahve|lokanta/i, 'food'], [/ulaşım|benzin|yakıt|akaryakıt|taksi|otopark|araba|araç|otobüs/i, 'car'], [/kira|\bev\b|aidat|mobilya/i, 'home'],
+  [/fatura|elektrik|doğalgaz|\bsu\b|internet|telefon/i, 'bolt'], [/abonelik|üyelik/i, 'repeat'], [/sağlık|ilaç|hastane|doktor|eczane/i, 'heart'], [/giyim|kıyafet|ayakkabı/i, 'shirt'], [/eğlence|sinema|oyun|tatil|gezi/i, 'star'],
+  [/eğitim|okul|kurs|kitap/i, 'book'], [/kredi|banka/i, 'bank'], [/faiz/i, 'pct'], [/maaş/i, 'wallet'], [/gelir|prim|ikramiye/i, 'plus']];
+const svgI = k => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICP[k] || ICP.tag}</svg>`;
+function txIcon(t) {
+  if (t.kind === 'birikim') return ['bir', 'gem']; if (t.kind === 'odeme') return ['ode', 'card']; if (t.kind === 'transfer') return ['ode', 'swap'];
+  if (t.kind === 'gider' && !t.cat) return ['bek', 'q'];
+  const n = t.cat ? catName(t.cat) : ''; const m = ICK.find(([r]) => r.test(n)); return [t.kind === 'gelir' ? 'gel' : 'gid', m ? m[1] : t.kind === 'gelir' ? 'plus' : 'tag'];
+}
 function txLine(t) {
   const k = card(t.pay), ac = acct(t.pay);
   const where = k ? esc(k.name) + (t.inst > 1 ? ` · ${t.inst} taksit` : '') : ac ? esc(ac.name) : t.kind === 'gelir' ? 'Gelir' : 'Nakit';
   const sub = `${dLabel(t.date)} · ${where}${t.note ? ' · ' + esc(t.note) : ''}${t.recur ? ' · <span style="color:#1d4ed8">otomatik</span>' : t.loan ? ' · <span style="color:#1d4ed8">otomatik</span>' : ''}`;
   const title = t.kind === 'birikim' ? `Birikim · ${t.atype && t.atype !== 'TL' ? `${fmtN(t.qty, 3)} ${ASSETS[t.atype].birim} ${ASSETS[t.atype].ad}` : 'TL'}` : t.kind === 'odeme' ? `Kart ödemesi · ${esc(payName(t.card))}` : t.kind === 'transfer' ? 'Hesaba para yatırma' : t.cat ? esc(catName(t.cat)) : '<span class="amb">Belirsiz</span>';
   const plus = t.kind === 'gelir' || t.kind === 'transfer', neu = t.kind === 'odeme' || t.kind === 'birikim';
-  return `<div class="it" data-tx="${t.id}"><div class="l"><div class="t">${title}</div><div class="s">${sub}</div></div><div class="v ${plus ? 'grn' : ''}" ${neu ? 'style="color:#5b6576"' : ''}>${neu ? '' : plus ? '+' : '−'}${fmtTL(t.amount)}</div></div>`;
+  const [ic, ik] = txIcon(t);
+  return `<div class="it" data-tx="${t.id}"><div class="ico ${ic}">${svgI(ik)}</div><div class="l"><div class="t">${title}</div><div class="s">${sub}</div></div><div class="v ${plus ? 'grn' : ''}" ${neu ? 'style="color:#5b6576"' : ''}>${neu ? '' : plus ? '+' : '−'}${fmtTL(t.amount)}</div></div>`;
 }
 function pendingSheet() {
   const arr = S.tx.filter(t => t.kind === 'gider' && !t.cat).sort((a, b) => b.date.localeCompare(a.date));
@@ -657,7 +689,7 @@ function donut(parts) {
     const d = parts.length === 1
       ? `M${cx},${cy - R}A${R},${R} 0 1 1 ${cx - 0.01},${cy - R}L${cx - 0.01},${cy - r}A${r},${r} 0 1 0 ${cx},${cy - r}Z`
       : `M${pt(R, a0)}A${R},${R} 0 ${large} 1 ${pt(R, a1)}L${pt(r, a1)}A${r},${r} 0 ${large} 0 ${pt(r, a0)}Z`;
-    a0 = a1; return `<path d="${d}" fill="${PALETTE[i % PALETTE.length]}"/>`;
+    a0 = a1; return `<path d="${d}" fill="${PALETTE[i % PALETTE.length]}" data-tip="${esc(p.name || '')}: ${fmtTL0(p.v)} (%${Math.round(p.v / tot * 100)})"/>`;
   }).join('');
   return `<svg viewBox="0 0 140 140" width="140" height="140">${segs}</svg>`;
 }
@@ -709,7 +741,7 @@ function catDetail(id) {
     <div class="row"><div><div class="mute">Aylık ortalama (ilk kayıttan bu yana)</div><b>${fmtTL0(avg)} / ay</b></div><div style="text-align:right"><div class="mute">${ymLabel(M)}</div><b>${fmtTL0(vals[11])}</b></div></div>
     ${lim ? `<div class="mute" style="margin-top:4px">Limit kullanımı ${ymLabel(M)}: ${fmtTL0(monthCalc(M).byCat[id] || 0)} / ${fmtTL0(lim)} (kart harcamaları son ödeme ayına göre)</div>` : ''}
     <svg viewBox="0 0 300 120" width="100%" height="120" style="margin-top:8px">
-      ${vals.map((v, i) => { const x = 6 + i * 24.5, h = v / mx * 80; return `<rect x="${x}" y="${100 - h}" width="18" height="${h}" fill="${i === 11 ? '#0b6e4f' : '#7b8799'}" rx="2"/><text x="${x + 9}" y="113" font-size="8" text-anchor="middle" fill="#5b6576">${ymShort(months[i])}</text>`; }).join('')}
+      ${vals.map((v, i) => { const x = 6 + i * 24.5, h = v / mx * 80; return `<rect x="${x - 3}" y="0" width="24" height="118" fill="transparent" data-tip="${ymLabel(months[i])}: ${fmtTL0(v)}"/><rect pointer-events="none" x="${x}" y="${100 - h}" width="18" height="${h}" fill="${i === 11 ? '#0b6e4f' : '#7b8799'}" rx="2"/><text x="${x + 9}" y="113" font-size="8" text-anchor="middle" fill="#5b6576">${ymShort(months[i])}</text>`; }).join('')}
       ${false && limY !== null && limY > 10 ? `<line x1="0" x2="300" y1="${limY}" y2="${limY}" stroke="#b42318" stroke-dasharray="4 3"/><text x="298" y="${limY - 3}" font-size="8" text-anchor="end" fill="#b42318">limit ${fmtTL0(lim)}</text>` : ''}
     </svg>
     <div class="lbl">Seçili dönemdeki harcamalar (${list.length})</div>
@@ -744,7 +776,7 @@ function erimeBox() {
     <svg viewBox="0 0 ${W} ${H + 8}" width="100%" height="${H + 8}" style="margin-top:6px">
       <polygon points="10,100 ${line} ${X(n - 1)},100" fill="#0f1b2d" opacity=".08"/>
       <polyline points="${line}" fill="none" stroke="#0f1b2d" stroke-width="2"/>
-      ${pts.map((p, i) => (i % step === 0 && (n - 1 - i >= step / 2 || i === n - 1)) || i === n - 1 ? `<circle cx="${X(i)}" cy="${Yv(p.d)}" r="2.5" fill="#0f1b2d"/><text x="${X(i)}" y="116" font-size="9" text-anchor="middle" fill="#5b6576">${ymShort(p.y)}${p.y.slice(0, 4) !== cur.slice(0, 4) ? ' ' + p.y.slice(2, 4) : ''}</text>` : '').join('')}
+      ${pts.map((p, i) => (i % step === 0 && (n - 1 - i >= step / 2 || i === n - 1)) || i === n - 1 ? `<circle cx="${X(i)}" cy="${Yv(p.d)}" r="9" fill="transparent" data-tip="${ymLabel(p.y)} sonunda kalan borç: ${fmtTL0(p.d)}"/><circle pointer-events="none" cx="${X(i)}" cy="${Yv(p.d)}" r="2.5" fill="#0f1b2d"/><text x="${X(i)}" y="116" font-size="9" text-anchor="middle" fill="#5b6576">${ymShort(p.y)}${p.y.slice(0, 4) !== cur.slice(0, 4) ? ' ' + p.y.slice(2, 4) : ''}</text>` : '').join('')}
       <text x="12" y="${Yv(total) - 4}" font-size="9" fill="#111827">${fmtTL0(total)}</text>
     </svg>
     <div style="margin-top:4px">Kart ve krediler <b>${ymLabel(lastDue)}</b> son ödemesiyle bitiyor.${(() => { const kmh = (S.accts || []).reduce((t, a) => t + Math.max(0, -acctBal(a, today())), 0), ab = S.assets.filter(a => a.dir === 'borc').reduce((t, a) => { const pr = priceOf(a.type, 'sell'); return t + (pr == null ? 0 : a.qty * pr); }, 0); return kmh + ab > 0.5 ? ` <span class="amb">${kmh > 0.5 ? `Esnek hesaplardaki ${fmtTL0(kmh)}` : ''}${kmh > 0.5 && ab > 0.5 ? ' ve ' : ''}${ab > 0.5 ? `kişilere ${fmtTL0(ab)}` : ''} borcun bu grafikte yok; sen kapatana kadar sürer.</span>` : ''; })()}</div>
@@ -862,7 +894,7 @@ function vOzet() {
     ${hasCards ? `<div class="kpi"><div class="k">Nakit / hesap gider</div><div class="n">${fmtTL0(m.nakit)}</div></div>
     <div class="kpi"><div class="k">Yapılan kart ödemesi</div><div class="n">${fmtTL0(m.odenen)}</div></div>` : ''}
     ${hasBir ? `<div class="kpi" style="grid-column:1/3"><div class="row"><div><div class="k">Birikime aktarılan</div><div class="n" style="color:#1d4ed8">${fmtTL0(m.birikim)}</div></div><div style="text-align:right"><div class="k">Birikim oranı</div><div class="n">%${Math.round(m.oran * 100)}</div></div></div><div class="mute" style="margin-top:4px">Gelirin yüzde kaçını biriktirdiğin</div></div>` : ''}
-    <div class="kpi dark" style="grid-column:1/3"><div class="k">Bu ay elinde kalan</div><div style="font-size:11px;color:#aab6c8">gelir − ${hasCards ? 'cepten çıkan' : 'harcanan'}${hasBir ? ' − birikim' : ''}${(S.accts || []).length ? ' (nakit + esnek hesaplar birlikte)' : ''}</div><div class="n">${fmtTL0(kalan)}</div>
+    <div class="kpi dark hero"><div class="k">Bu ay elinde kalan</div><div style="font-size:11px;color:#aab6c8">gelir − ${hasCards ? 'cepten çıkan' : 'harcanan'}${hasBir ? ' − birikim' : ''}${(S.accts || []).length ? ' (nakit + esnek hesaplar birlikte)' : ''}</div><div class="n">${fmtTL0(kalan)}</div>
       ${m.bekleyen || m.bkKredi || m.bkDuz ? `<div style="font-size:13px;margin-top:6px;color:#fcd34d">Bu ay ödenecekler: ${[m.bekleyen ? `kart ${fmtTL0(m.bekleyen)}` : '', m.bkKredi ? `kredi ${fmtTL0(m.bkKredi)}` : '', m.bkDuz ? `düzenli ${fmtTL0(m.bkDuz)}` : ''].filter(Boolean).join(' · ')}${m.upGelir ? ` · beklenen gelir +${fmtTL0(m.upGelir)}` : ''}<br>Ay sonu tahmini kalan <b style="white-space:nowrap">${fmtTL0(m.kalanSonra)}</b></div>` : m.upGelir ? `<div style="font-size:13px;margin-top:6px;color:#fcd34d">Beklenen gelir +${fmtTL0(m.upGelir)} · ay sonu tahmini kalan <b>${fmtTL0(m.kalanSonra)}</b></div>` : ''}</div>
   </div>
   ${(() => { const T = today(), over = (S.accts || []).filter(a => a.limit && acctBal(a, T) < -a.limit); const isCur = M === ymOf(T);
@@ -910,7 +942,7 @@ function vOzet() {
   <div class="box"><h3>Son 6 ay: gelir ve gider</h3>
     <svg viewBox="0 0 300 140" width="100%" height="140">
       ${trend.map((t, i) => { const x = 12 + i * 48, hg = t.gelir / tmx * 96, hd = t.gider / tmx * 96;
-        return `<rect x="${x}" y="${108 - hg}" width="15" height="${hg}" fill="#0b6e4f" rx="2"/><rect x="${x + 16}" y="${108 - hd}" width="15" height="${hd}" fill="#b42318" rx="2"/>
+        return `<rect x="${x - 4}" y="0" width="40" height="128" fill="transparent" data-tip="${ymLabel(t.ym)} · gelir ${fmtTL0(t.gelir)} · gider ${fmtTL0(t.gider)} · kalan ${fmtTL0(t.gelir - t.gider - t.bir)}"/><rect pointer-events="none" x="${x}" y="${108 - hg}" width="15" height="${hg}" fill="#0b6e4f" rx="2"/><rect pointer-events="none" x="${x + 16}" y="${108 - hd}" width="15" height="${hd}" fill="#b42318" rx="2"/>
         <text x="${x + 15}" y="124" font-size="10" text-anchor="middle" fill="${t.ym === M ? '#111827' : '#5b6576'}" font-weight="${t.ym === M ? 700 : 400}">${ymShort(t.ym)}${t.ym.slice(0, 4) !== M.slice(0, 4) ? ' ' + t.ym.slice(2, 4) : ''}</text>`; }).join('')}
       <polyline fill="none" stroke="#1d4ed8" stroke-width="2" points="${trend.map((t, i) => `${27 + i * 48},${108 - Math.max(0, (t.gelir - t.gider - t.bir)) / tmx * 96}`).join(' ')}"/>
     </svg>
@@ -922,7 +954,7 @@ function vOzet() {
   ${hasCards ? `<div class="box"><h3>Önümüzdeki aylarda kart ödemeleri</h3><div class="mute" style="margin:-4px 0 6px">Ödenmemiş kısımlar (yapılan ödemeler ve alacak düşülmüş)</div>
     <svg viewBox="0 0 300 130" width="100%" height="130">
       ${load.map((l, i) => { const x = 14 + i * 48, ht = (l.t / mx) * 82, hp = (l.p / mx) * 82;
-        return `<rect x="${x}" y="${100 - ht - hp}" width="30" height="${hp}" fill="#7b8799" rx="2"/><rect x="${x}" y="${100 - ht}" width="30" height="${ht}" fill="#0f1b2d" rx="2"/>
+        return `<rect x="${x - 8}" y="0" width="46" height="120" fill="transparent" data-tip="${ymLabel(l.ym)} son ödemeli · taksitler ${fmtTL0(l.t)} · tek çekim ${fmtTL0(l.p)}"/><rect pointer-events="none" x="${x}" y="${100 - ht - hp}" width="30" height="${hp}" fill="#7b8799" rx="2"/><rect pointer-events="none" x="${x}" y="${100 - ht}" width="30" height="${ht}" fill="#0f1b2d" rx="2"/>
         <text x="${x + 15}" y="116" font-size="10" text-anchor="middle" fill="#5b6576">${ymShort(l.ym)}${l.ym.slice(0, 4) !== M.slice(0, 4) ? ' ' + l.ym.slice(2, 4) : ''}</text>
         <text x="${x + 15}" y="${95 - ht - hp}" font-size="8.5" text-anchor="middle" fill="#111827">${l.t + l.p ? fmtN((l.t + l.p) / 1000, 1) + 'b' : ''}</text>`; }).join('')}
     </svg>
@@ -1142,10 +1174,12 @@ function vKartlar() {
         <div style="text-align:right"><div class="v">${fmtTL(tot)}</div>${rem > 0 && rem < tot ? `<div class="s red">kalan ${fmtTL(rem)}</div>` : ''}${ym <= o && rem > 0 ? `<button class="link" data-st="${c.id}|${ym}">Öde ›</button> · ` : ''}<button class="link" data-st="${c.id}|${ym}|t">Tarih ›</button></div></div>`; };
     const fmonths = [...new Set(future.map(x => x.stmt))].sort().slice(0, 4);
     return `<div class="box">
-      <div class="cardhead" style="background:${c.color}">
-        <div class="row"><b style="font-size:17px">${esc(c.name)}</b><button class="btn sm" style="background:rgba(255,255,255,.18);color:#fff" data-edit="${c.id}">Düzenle</button></div>
+      <div class="cardhead ccard" style="background:linear-gradient(135deg, ${c.color} 0%, ${c.color} 55%, rgba(0,0,0,.35) 140%), ${c.color}">
+        <div class="row"><div style="display:flex;align-items:center;gap:10px;min-width:0"><span class="chipg"></span><b style="font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.name)}</b></div><button class="btn sm" style="background:rgba(255,255,255,.18);color:#fff" data-edit="${c.id}">Düzenle</button></div>
         <div class="row" style="margin-top:10px"><div><div style="font-size:12px;opacity:.75">Toplam borç</div><div class="big">${fmtTL(debt)}</div>${idx().credit[c.id] ? `<div style="font-size:12px;color:#86efac">Alacak (fazla ödeme) ${fmtTL(idx().credit[c.id])}</div>` : ''}</div>
         ${c.limit ? `<div style="text-align:right"><div style="font-size:12px;opacity:.75">Kullanılabilir</div><div style="font-weight:700">${fmtTL0(c.limit - debt + (idx().credit[c.id] || 0))}</div></div>` : ''}</div>
+        ${c.limit ? `<div class="cbar"><i style="width:${Math.max(0, Math.min(100, debt / c.limit * 100))}%"></i></div><div style="font-size:11.5px;opacity:.75;margin-top:3px">Limitin %${Math.round(Math.max(0, debt / c.limit * 100))}'i dolu · limit ${fmtTL0(c.limit)}</div>` : ''}
+        ${(() => { const T = today(), nx = cardStmts(c).filter(y => stmtRemain(c, y) > 0.004 && dueDate(c, y) >= T)[0]; return nx ? `<div class="cnext">Sıradaki son ödeme <b>${dLabel(dueDate(c, nx))}</b> · ${fmtTL(stmtRemain(c, nx))}${nx === o ? ' (ekstre henüz kesilmedi)' : ''}</div>` : ''; })()}
       </div>
       ${pastMore > 0 ? `<button class="link red" data-det="${c.id}">${pastMore} eski ödenmemiş ekstre daha ›</button>` : ''}
       ${pastOpen.map(ym => row(ym, true)).join('')}
@@ -1568,6 +1602,7 @@ const PL = n => window.Capacitor && window.Capacitor.Plugins && window.Capacitor
 function vAyarlar() {
   const n = S.notif || { on: true, days: 3 };
   $('#view').innerHTML = `<button class="link" id="back">‹ Diğer</button>
+  <div class="box"><h3>Görünüm</h3><div class="chips" id="th">${[['auto', 'Telefona göre'], ['light', 'Açık'], ['dark', 'Koyu']].map(([k, l]) => `<button class="chip ${(S.theme || 'auto') === k ? 'on' : ''}" data-th="${k}">${l}</button>`).join('')}</div><div class="mute" style="margin-top:6px">“Telefona göre”: telefon karanlık moddaysa uygulama da koyu olur.</div></div>
   <div class="box"><h3>Yazı boyutu</h3><div class="chips" id="fz">${[['1', 'Normal'], ['1.12', 'Büyük'], ['1.25', 'Çok büyük']].map(([k, l]) => `<button class="chip ${String(S.zoom || 1) === k ? 'on' : ''}" data-z="${k}">${l}</button>`).join('')}</div></div>
   <div class="box"><h3>Uygulama kilidi</h3>
     <div class="row"><span>Açılışta parmak izi / yüz / ekran kilidi iste</span><input type="checkbox" id="lk" ${S.lock ? 'checked' : ''} style="width:22px;height:22px;flex:none"></div>
@@ -1579,6 +1614,7 @@ function vAyarlar() {
     <button class="btn sec" id="nt">Deneme bildirimi gönder</button></div>`;
   $('#back').onclick = () => go('diger');
   $$('#fz .chip').forEach(b => b.onclick = () => { S.zoom = +b.dataset.z; save(); applyZoom(); vAyarlar(); });
+  $$('#th .chip').forEach(b => b.onclick = () => { S.theme = b.dataset.th; save(); applyTheme(); vAyarlar(); });
   $('#lk').onchange = async e => {
     if (e.target.checked) {
       const B = PL('NativeBiometric');
@@ -1737,6 +1773,12 @@ function setupNative() {
 /* ---------- başlat ---------- */
 function applyZoom() { document.documentElement.style.zoom = S.zoom && S.zoom !== 1 ? S.zoom : ''; }
 applyZoom();
+const DARKQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+function applyTheme() { const d = S.theme === 'dark' || (S.theme !== 'light' && DARKQ && DARKQ.matches); document.body.classList.toggle('dark', !!d); const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = d ? '#0b1220' : '#0f1b2d'; }
+applyTheme();
+if (DARKQ) { const f = () => applyTheme(); DARKQ.addEventListener ? DARKQ.addEventListener('change', f) : DARKQ.addListener && DARKQ.addListener(f); }
+// Grafiklerde dokununca değer
+document.addEventListener('click', e => { const t = e.target && e.target.closest && e.target.closest('[data-tip]'); if (t) toast(t.getAttribute('data-tip')); });
 runRecurring(); runLoans();
 setupNative();
 unlock();
