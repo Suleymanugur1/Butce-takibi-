@@ -200,8 +200,10 @@ const dayDiff = (a, b) => Math.max(1, Math.round((new Date(b) - new Date(a)) / 8
 function cardFaizEst(c, src) {
   const I = idx(), k = c.id + '|' + src, out = I.dvOut[k] || 0; if (!out) return null;
   const tot = I.tot[k] || 0, paid = I.pay[k] || 0, short = Math.min(out, Math.max(0, tot * asgOran(c) - paid));
-  const days = dayDiff(cutDate(c, src), cutDate(c, addM(src, 1))), [a, g] = cardRate(c, tot);
-  return { out, short, days, a, g, tot, paid, amt: r2(((out - short) * a + short * g) / 100 * days / 30 * 1.3) };
+  // Banka örnekleri (Denizbank, Yapı Kredi): ödenmeyen tutara kesimden sonraki kesime kadar akdi faiz; asgarinin ödenmeyen
+  // kısmına kesim→son ödeme arası akdi, son ödeme→sonraki kesim arası gecikme faizi. Ödenen kısma faiz yok.
+  const c0 = cutDate(c, src), d0 = dueDate(c, src), c1 = cutDate(c, addM(src, 1)), days = dayDiff(c0, c1), dd = Math.min(days, Math.max(0, Math.round((new Date(d0) - new Date(c0)) / 864e5))), [a, g] = cardRate(c, tot);
+  return { out, short, days, a, g, tot, paid, amt: r2(((out - short) * a * days + short * (a * dd + g * (days - dd))) / 100 / 30 * 1.3) };
 }
 const cardFaizDone = (c, src) => S.tx.some(t => t.pay === c.id && t.cfz === src) || !!(c.per && c.per[src] && c.per[src].fz);
 function faizSheet(c, src) {
@@ -210,8 +212,8 @@ function faizSheet(c, src) {
   openSheet(`<h2>${esc(c.name)} · tahmini faiz</h2>
     <div>${ymLabel(src)} ekstresinden <b>${fmtTL(e.out)}</b> ödenmedi ve ${ymLabel(nx)} ekstresine geçti. Banka bu kısma faiz ekler.</div>
     <table class="st" style="margin-top:8px">
-      <tr><td>Akdi faiz (aylık %${fmtN(e.a)})</td><td>${fmtTL(e.out - e.short)}</td></tr>
-      ${e.short > 0.004 ? `<tr><td>Asgarinin ödenmeyen kısmı · gecikme faizi (aylık %${fmtN(e.g)})</td><td>${fmtTL(e.short)}</td></tr>` : ''}
+      <tr><td>Ödenmeyen tutar · akdi faiz (aylık %${fmtN(e.a)})</td><td>${fmtTL(e.out)}</td></tr>
+      ${e.short > 0.004 ? `<tr><td>…asgarinin ödenmeyen kısmı: son ödeme gününden sonra gecikme faizi (aylık %${fmtN(e.g)})</td><td>${fmtTL(e.short)}</td></tr>` : ''}
       <tr><td>Süre</td><td>${e.days} gün</td></tr>
       <tr><td>+ KKDF %15 + BSMV %15</td><td></td></tr>
       <tr><td><b>Tahmini faiz</b></td><td class="red"><b>${fmtTL(e.amt)}</b></td></tr></table>
@@ -399,11 +401,11 @@ let EDIT_FROM = null;
 function go(tab) {
   if (tab !== 'ekle' && EDIT) { resetForm(); }
   TAB = tab;
-  const navTab = ['islemler', 'duzenli', 'kategoriler', 'yedek', 'ayarlar'].includes(tab) ? 'diger' : tab;
+  const navTab = ['islemler', 'duzenli', 'kategoriler', 'yedek', 'ayarlar', 'neolur'].includes(tab) ? 'diger' : tab;
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === navTab));
   $('#monthnav').hidden = !(tab === 'ozet' || tab === 'islemler');
   $('#mLabel').textContent = ymLabel(MONTH);
-  ({ krediler: vKrediler, ayarlar: vAyarlar, ekle: vEkle, ozet: vOzet, kartlar: vKartlar, birikim: vBirikim, diger: vDiger, islemler: vIslemler, duzenli: vDuzenli, kategoriler: vKategoriler, yedek: vYedek })[tab]();
+  ({ krediler: vKrediler, ayarlar: vAyarlar, ekle: vEkle, ozet: vOzet, kartlar: vKartlar, birikim: vBirikim, diger: vDiger, islemler: vIslemler, duzenli: vDuzenli, kategoriler: vKategoriler, yedek: vYedek, neolur: vNeOlur })[tab]();
   window.scrollTo(0, 0);
 }
 $$('#tabs button').forEach(b => b.onclick = () => { if (b.dataset.tab === 'ekle' && !EDIT) resetForm(); go(b.dataset.tab); });
@@ -779,7 +781,7 @@ function costBox() {
     ${rows.map(r => `<tr><td>${esc(r.n)} <span class="mute">${r.t === 'kart' ? 'kart' : r.t === 'kmh' ? 'esnek hesap' : r.t === 'kredi' ? 'kredi' : ''}</span><div class="mute">${fmtTL0(r.bal)} · ${r.note}${r.r === null ? ` <button class="link" data-lr="${r.id}">Oranı gir ›</button>` : ''}</div></td>
       <td>${r.r === null ? '?' : r.eff ? `%${fmtN(r.eff, 2)}` : '—'}${r.cost ? `<div class="red">${fmtTL0(r.cost)}/ay</div>` : ''}</td></tr>`).join('')}
     </table>
-    ${top ? `<div class="hint" style="margin-top:8px">Fazla paran olursa önce <b>${esc(top.n)}</b> borcunu kapat: her 1.000 ₺ ayda ~${fmtTL0(10 * top.eff)} faiz kurtarır.</div>` : ''}
+    ${top ? `<div class="hint" style="margin-top:8px">Fazla paran olursa önce <b>${esc(top.n)}</b> borcunu kapat: her 1.000 ₺ ayda ~${fmtTL0(10 * top.eff)} faiz kurtarır. <button class="link" id="toNeOlur">Fazladan ödersem ne olur? ›</button></div>` : ''}
     <div class="mute" style="margin-top:6px">Oranlar vergiler (KKDF + BSMV) dahil aylık. Kartta oran girmediysen Merkez Bankası üst sınırı kullanılır. Kart taksitleri ve tam ödenen ekstreler faizsizdir; önce ödenmesi gereken her zaman son ödemesi gelen kart ekstresidir.</div></div>`;
 }
 function statusBox() {
@@ -843,7 +845,7 @@ function vOzet() {
   let yearFaiz = 0; for (let ym = M.slice(0, 4) + '-01'; ym <= M; ym = addM(ym, 1)) yearFaiz += monthCalc(ym).faiz;
   const kmhEst = M > ymOf(today()) ? 0 : r2((S.accts || []).reduce((a, ac) => { const p = postedInterest(ac, M); return a + (p ? Math.max(0, acctInterest(ac, M) - p.amount) : acctInterest(ac, M)); }, 0));
 
-  setTimeout(() => { if ($('#goalBtn')) $('#goalBtn').onclick = goalSheet; bindPie(); $$('[data-lr]').forEach(b => b.onclick = () => { go('krediler'); loanSheet(b.dataset.lr); });
+  setTimeout(() => { if ($('#goalBtn')) $('#goalBtn').onclick = goalSheet; bindPie(); if ($('#toNeOlur')) $('#toNeOlur').onclick = () => go('neolur'); $$('[data-lr]').forEach(b => b.onclick = () => { go('krediler'); loanSheet(b.dataset.lr); });
     $$('[data-w]').forEach(el => el.onclick = () => { const w = el.dataset.w; if (w === 'gelir' || w === 'gider') { resetForm(); form.kind = w; go('ekle'); } else go(w); }); });
   const hasCards = S.cards.length > 0, hasDebtStuff = hasCards || (S.loans || []).length > 0 || (S.accts || []).length > 0;
   const hasBir = S.tx.some(t => t.kind === 'birikim') || !!(S.goal && S.goal.amt);
@@ -1366,10 +1368,48 @@ function assetSheet(id, dir0) {
 /* ---------- DİĞER ---------- */
 function vDiger() {
   $('#view').innerHTML = `<div class="box list">
-    ${[['islemler', 'Tüm işlemler', 'Aylara göre liste, düzenle, sil'], ['duzenli', 'Düzenli ödemeler', 'Kira, fatura, abonelik… her ay kendiliğinden eklenir'], ['kategoriler', 'Kategoriler ve limitler', 'Aylık bütçe limiti koy, aşınca uyarı al'], ['yedek', 'Yedekle / Excel / geri yükle', 'Telefon değişirse verin kaybolmasın'], ['ayarlar', 'Ayarlar', 'Yazı boyutu, parmak izi kilidi, son ödeme hatırlatmaları']]
+    ${[['islemler', 'Tüm işlemler', 'Aylara göre liste, düzenle, sil'], ['duzenli', 'Düzenli ödemeler', 'Kira, fatura, abonelik… her ay kendiliğinden eklenir'], ['kategoriler', 'Kategoriler ve limitler', 'Aylık bütçe limiti koy, aşınca uyarı al'], ['neolur', 'Ne olur? hesapla', 'Harcamayı kısarsam, gelirim artarsa, borca fazladan ödersem'], ['yedek', 'Yedekle / Excel / geri yükle', 'Telefon değişirse verin kaybolmasın'], ['ayarlar', 'Ayarlar', 'Yazı boyutu, parmak izi kilidi, son ödeme hatırlatmaları']]
       .map(([k, t, s]) => `<div class="it" data-go="${k}"><div class="l"><div class="t">${t}</div><div class="s">${s}</div></div><div class="mute">›</div></div>`).join('')}
   </div><div class="mute" style="text-align:center">Bütçe Defteri · veriler yalnız bu telefonda tutulur</div>`;
   $$('[data-go]').forEach(el => el.onclick = () => go(el.dataset.go));
+}
+/* ---------- Ne olur? senaryo ---------- */
+function vNeOlur() {
+  const M = ymOf(today()), ms = [1, 2, 3].map(k => addM(M, -k)).map(monthCalc).filter(m => m.gelir > 0 || m.gider > 0);
+  const n = ms.length, G = n ? r2(ms.reduce((a, m) => a + m.gelir, 0) / n) : 0, X = n ? r2(ms.reduce((a, m) => a + m.gider, 0) / n) : 0;
+  const debts = costRows().filter(r => r.fb > 0.5 && r.eff > 0);
+  $('#view').innerHTML = `<button class="link" id="back">‹ Diğer</button>
+  <div class="box"><h3>Ne olur?</h3>
+  ${n ? `<div class="mute">Son ${n} ayın ortalaması: gelir ${fmtTL0(G)}, harcama ${fmtTL0(X)} (kart harcamaları, faiz ve kredi taksitleri dahil).</div>
+    <div class="lbl">Harcamayı azalt: <b id="vx">%0</b></div><input type="range" id="sx" min="0" max="50" step="5" value="0" style="width:100%">
+    <div class="lbl">Gelir artışı: <b id="vg">%0</b></div><input type="range" id="sg" min="0" max="50" step="5" value="0" style="width:100%">
+    ${debts.length ? `<div class="lbl">Her ay borca fazladan ₺</div><input class="fld" id="se" inputmode="decimal" placeholder="ör. 2.000">
+    <div class="lbl">Hangi borca</div><div class="chips" id="sd">${debts.map((d, i) => `<button class="chip ${i ? '' : 'on'}" data-i="${i}">${esc(d.n)}</button>`).join('')}</div>` : ''}
+    <div id="sout" style="margin-top:12px"></div>` : '<div class="mute">Hesap için en az bir aylık gelir ve harcama kaydı gerekiyor.</div>'}
+  </div><div class="mute">Geçmiş ortalamaya dayalı kaba bir tahmindir; faiz oranları ve fiyatlar değişebilir.</div>`;
+  $('#back').onclick = () => go('diger');
+  if (!n) return;
+  let di = 0;
+  const calc = () => {
+    const px = +$('#sx').value, pg = +$('#sg').value; $('#vx').textContent = '%' + px; $('#vg').textContent = '%' + pg;
+    const G2 = G * (1 + pg / 100), X2 = X * (1 - px / 100), net = G - X, net2 = G2 - X2, E = $('#se') ? Math.max(0, parseAmount($('#se').value) || 0) : 0;
+    let h = `<table class="st"><tr><td></td><td class="mute">Şu an</td><td class="mute">Senaryo</td></tr>
+      <tr><td>Aylık gelir</td><td>${fmtTL0(G)}</td><td>${fmtTL0(G2)}</td></tr><tr><td>Aylık harcama</td><td>${fmtTL0(X)}</td><td>${fmtTL0(X2)}</td></tr>
+      <tr><td><b>Ayda kalan</b></td><td class="${net < 0 ? 'red' : ''}">${fmtTL0(net)}</td><td class="${net2 < 0 ? 'red' : 'grn'}"><b>${fmtTL0(net2)}</b></td></tr>
+      <tr><td>12 ayda toplam</td><td>${fmtTL0(net * 12)}</td><td><b>${fmtTL0(net2 * 12)}</b></td></tr></table>`;
+    if (px || pg) h += `<div class="hint" style="margin-top:8px">Bu değişiklik ayda <b>${fmtTL0(net2 - net)}</b>, bir yılda <b>${fmtTL0((net2 - net) * 12)}</b> fark eder.</div>`;
+    if (E > 0 && debts[di]) {
+      const d = debts[di], r = d.eff / 100;
+      let b = d.fb, faiz = 0, m = 0; while (b > 0.5 && m < 600) { const i = b * r; faiz += i; b = b + i - E; m++; if (E <= b * r - 1e-9 && b > 0) { m = Infinity; break; } }
+      const f12 = (() => { let bb = d.fb, ff = 0; for (let k = 0; k < 12 && bb > 0.5; k++) { const i = bb * r; ff += i; bb = Math.max(0, bb + i - E); } return ff; })();
+      const base12 = d.fb * r * 12;
+      h += `<div class="hint" style="margin-top:8px"><b>${esc(d.n)}</b> (${fmtTL0(d.fb)}, aylık ~%${fmtN(d.eff, 1)}): her ay ${fmtTL0(E)} fazladan ödersen ${m === Infinity ? 'bu tutar faizi bile karşılamıyor, borç kapanmaz' : `yaklaşık <b>${m} ayda</b> kapanır`}. Bakiyeyi sabit taşımaya göre ilk 12 ayda ~<b>${fmtTL0(Math.max(0, base12 - f12))}</b> faiz kurtarır.${E > net2 ? ` <span class="red">Not: bu tutar senaryodaki aylık kalandan (${fmtTL0(net2)}) fazla.</span>` : ''}</div>`;
+    }
+    $('#sout').innerHTML = h;
+  };
+  ['#sx', '#sg', '#se'].forEach(q => { const el = $(q); if (el) el.oninput = calc; });
+  $$('#sd [data-i]').forEach(b => b.onclick = () => { di = +b.dataset.i; $$('#sd .chip').forEach(x => x.classList.toggle('on', x === b)); calc(); });
+  calc();
 }
 function vDuzenli() {
   $('#view').innerHTML = `<button class="link" id="back">‹ Diğer</button>
@@ -1683,7 +1723,7 @@ function setupNative() {
   C.Plugins.App.addListener('backButton', () => {
     if (locked) return C.Plugins.App.minimizeApp();
     if (!$('#sheet').hidden) return closeSheet();
-    if (['islemler', 'duzenli', 'kategoriler', 'yedek', 'ayarlar'].includes(TAB)) return go('diger');
+    if (['islemler', 'duzenli', 'kategoriler', 'yedek', 'ayarlar', 'neolur'].includes(TAB)) return go('diger');
     if (TAB === 'ekle' && (form.amount || '').trim() && !window.confirm('Yazdığın tutar kaydedilmedi. Çıkılsın mı?')) return;
     if (TAB !== 'ozet') { if (EDIT) resetForm(); return go('ozet'); }
     C.Plugins.App.exitApp();

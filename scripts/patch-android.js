@@ -55,10 +55,10 @@ g = g.replace(/android\s*\{/, `android {
     }
     signingConfigs {
         fixed {
-            storeFile file("../../keystore/debug.keystore")
-            storePassword "android"
-            keyAlias "androiddebugkey"
-            keyPassword "android"
+            storeFile file(System.getenv("BD_KS") ?: "../../keystore/missing.jks")
+            storePassword System.getenv("BD_KS_PASS")
+            keyAlias "butce"
+            keyPassword System.getenv("BD_KS_PASS")
         }
     }
     buildTypes {

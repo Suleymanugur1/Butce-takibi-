@@ -33,16 +33,25 @@ jobs:
         run: |
           sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/" android/app/build.gradle
           sed -i "s/versionName \"1.0\"/versionName \"1.${{ github.run_number }}\"/" android/app/build.gradle
-      - name: Sabit imza anahtarı (güncellemeler eskisinin üstüne kurulsun diye)
-        run: mkdir -p ~/.android && cp keystore/debug.keystore ~/.android/debug.keystore
+      - name: İmza anahtarını aç (şifre GitHub Secrets'ta, depoda yok)
+        env:
+          BD_KEY_PASS: ${{ secrets.BD_KEY_PASS }}
+        run: |
+          test -n "$BD_KEY_PASS" || { echo "::error::BD_KEY_PASS secret tanımlı değil"; exit 1; }
+          printf '%s' "$BD_KEY_PASS" > "$RUNNER_TEMP/p"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in keystore/release.jks.enc -out "$RUNNER_TEMP/release.jks" -pass file:"$RUNNER_TEMP/p"
+          rm "$RUNNER_TEMP/p"
       - name: Derle
         working-directory: android
+        env:
+          BD_KS: ${{ runner.temp }}/release.jks
+          BD_KS_PASS: ${{ secrets.BD_KEY_PASS }}
         run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
       - run: cp android/app/build/outputs/apk/release/app-release.apk ButceDefteri.apk
       - name: İmza kontrolü
         run: |
           keytool -printcert -jarfile ButceDefteri.apk | grep SHA256: | head -1 | tee sig.txt
-          grep -q "45:58:EB:7B:58:2F:9F:AF" sig.txt
+          grep -q "56:F2:B9:7E:CE:7F:E5:EA" sig.txt
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.${{ github.run_number }}
