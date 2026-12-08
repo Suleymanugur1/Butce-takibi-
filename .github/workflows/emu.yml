@@ -29,10 +29,19 @@ jobs:
         run: npx @capacitor/assets generate --android --iconBackgroundColor '#0f1b2d' --iconBackgroundColorDark '#0f1b2d' || echo "ikon üretilemedi"
       - run: npx cap sync android
       - run: node scripts/patch-android.js
-      - name: Sabit imza anahtarı
-        run: mkdir -p ~/.android && cp keystore/debug.keystore ~/.android/debug.keystore
+      - name: İmza anahtarını aç
+        env:
+          BD_KEY_PASS: ${{ secrets.BD_KEY_PASS }}
+        run: |
+          test -n "$BD_KEY_PASS" || { echo "::error::BD_KEY_PASS yok"; exit 1; }
+          printf '%s' "$BD_KEY_PASS" > "$RUNNER_TEMP/p"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in keystore/release.jks.enc -out "$RUNNER_TEMP/release.jks" -pass file:"$RUNNER_TEMP/p"
+          rm "$RUNNER_TEMP/p"
       - name: Derle (debug v1, debug v2, release)
         working-directory: android
+        env:
+          BD_KS: ${{ runner.temp }}/release.jks
+          BD_KS_PASS: ${{ secrets.BD_KEY_PASS }}
         run: |
           chmod +x gradlew
           mkdir -p ../apks
