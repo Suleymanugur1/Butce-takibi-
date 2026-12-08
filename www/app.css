@@ -109,3 +109,4 @@ body.kb #tabs{display:none} body.kb #view{padding-bottom:16px}
 #saveTx{position:sticky;bottom:calc(env(safe-area-inset-bottom) + 70px);z-index:4;box-shadow:0 -6px 14px rgba(255,255,255,.9)}
 body.kb #saveTx{bottom:8px}
 @media (orientation:landscape) and (max-height:450px){#tabs button{flex-direction:row;gap:6px;padding:6px 0}#topbar{padding-top:6px;padding-bottom:6px}}
+#title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0} button[data-st]{white-space:nowrap}

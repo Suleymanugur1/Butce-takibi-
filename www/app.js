@@ -7,9 +7,11 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const r2 = n => Math.round(n * 100) / 100;
-const fmtTL = n => new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY', maximumFractionDigits: 2 }).format(n || 0);
-const fmtTL0 = n => new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY', maximumFractionDigits: 0 }).format(n || 0);
-const fmtN = (n, d = 2) => new Intl.NumberFormat('tr-TR', { maximumFractionDigits: d }).format(n || 0);
+// Eski WebView (Chrome 83) min > max olunca hata verir; minimumFractionDigits açıkça verilir.
+const NF2 = new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY', minimumFractionDigits: 2, maximumFractionDigits: 2 }), NF0 = new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY', minimumFractionDigits: 0, maximumFractionDigits: 0 });
+const fmtTL = n => NF2.format(n || 0);
+const fmtTL0 = n => NF0.format(n || 0);
+const fmtN = (n, d = 2) => new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: d }).format(n || 0);
 const AYLAR = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 const AYK = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
 
@@ -1210,7 +1212,7 @@ function paySheet(c, ym, remOv, dateOv) {
       const v = r2(parseAmount($('#pa', box).value)); if (!(v > 0)) { toast('Tutar gir', true); return; }
       const date = validDate($('#pd', box).value) ? $('#pd', box).value : today(), lim = addM(openStmt(c), 24);
       S.tx.push({ id: uid(), kind: 'odeme', amount: r2(v), date, cat: null, pay: from, card: c.id, stmt: ym, inst: 1, note: `${c.name} ${ymShort(ym)} ekstresi` });
-      const low = !remOv && payAmt(c, ym) + v < stmtTotal(c, ym) * asgOran(c) - 0.01;
+      const low = !remOv && ym < openStmt(c) && payAmt(c, ym) + v < stmtTotal(c, ym) * asgOran(c) - 0.01;
       save(); closeSheet(); toast(v > rem + 0.01 ? `Ekstre ödendi ✓ · fazlası (${fmtTL(r2(v - rem))}) karta alacak olarak geçti` : v >= rem - 0.01 ? 'Ekstre ödendi ✓' : low ? `Asgari tutarın altında ödedin olabilir: kalan ${fmtTL(r2(rem - v))}'e gecikme faizi işler, kart kullanıma kapanabilir` : `Kısmi ödeme · kalan ${fmtTL(r2(rem - v))} son ödeme gününden sonra sonraki ekstreye geçer`, low); go(TAB);
     };
   });
