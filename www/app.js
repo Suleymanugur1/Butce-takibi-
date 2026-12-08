@@ -44,8 +44,10 @@ const DEF_CATS = [
   ['Abonelik', 'gider'], ['Sağlık', 'gider'], ['Giyim', 'gider'], ['Ev', 'gider'], ['Eğlence', 'gider'],
   ['Eğitim', 'gider'], ['Kredi', 'gider'], ['Faiz', 'gider'], ['Diğer', 'gider'], ['Maaş', 'gelir'], ['Ek gelir', 'gelir']
 ];
-const CARD_COLORS = ['#0f1b2d', '#7a1f2b', '#08573f', '#1d3f8f', '#5b3a8c', '#6e4800', '#334155', '#0b6e4f', '#8a5a00',
-  '#000000', '#b91c1c', '#9f1239', '#be185d', '#c2410c', '#a16207', '#78350f', '#3f6212', '#15803d', '#0e7490', '#0369a1', '#4338ca', '#7e22ce', '#57534e'];
+// Seçicide birbirinden belirgin ayrılan renkler (hepsi beyaz yazıyla okunur)
+const CARD_COLORS = ['#0f1b2d', '#334155', '#000000', '#7a1f2b', '#b91c1c', '#be185d', '#7e22ce', '#1d3f8f', '#0369a1', '#0e7490', '#08573f', '#15803d', '#3f6212', '#a16207', '#c2410c', '#78350f'];
+// Eski sürümlerde seçilmiş renkler geçerli kalsın
+const ALL_COLORS = CARD_COLORS.concat(['#5b3a8c', '#6e4800', '#0b6e4f', '#8a5a00', '#9f1239', '#4338ca', '#57534e']);
 const ASSETS = {
   GRA: { ad: 'Gram altın (24 ayar)', birim: 'gr' },
   YIA: { ad: '22 ayar bilezik', birim: 'gr' },
@@ -86,7 +88,7 @@ function normalize(d) {
   o.cats = o.cats.filter(okId).map(c => Object.assign({}, c, { name: Str(c.name, 'Kategori'), limit: N(c.limit, 0, 1e12, 0) }));
   if (!o.cats.some(c => c.kind === 'gider') || !o.cats.some(c => c.kind === 'gelir')) o.cats = o.cats.concat(blank().cats.filter(c => !o.cats.some(x => x.kind === c.kind)));
   o.cards = o.cards.filter(okId).map(c => { const per = {}; for (const [k, v] of Object.entries(c.per || {})) if (/^\d{4}-\d\d$/.test(k) && v && typeof v === 'object') per[k] = { cut: validDate(v.cut) ? v.cut : undefined, due: validDate(v.due) ? v.due : undefined, paid: typeof v.paid === 'boolean' ? v.paid : undefined, fz: v.fz === true ? true : undefined };
-    return Object.assign({}, c, { name: Str(c.name, 'Kart'), cut: N(c.cut, 1, 31, 15), due: N(c.due, 1, 31, 25), limit: N(c.limit, 0, 1e12, 0), color: CARD_COLORS.includes(c.color) ? c.color : CARD_COLORS[0], rate: N(c.rate, 0, 20, 0), per }); });
+    return Object.assign({}, c, { name: Str(c.name, 'Kart'), cut: N(c.cut, 1, 31, 15), due: N(c.due, 1, 31, 25), limit: N(c.limit, 0, 1e12, 0), color: ALL_COLORS.includes(c.color) ? c.color : CARD_COLORS[0], rate: N(c.rate, 0, 20, 0), per }); });
   o.accts = o.accts.filter(okId).map(a => Object.assign({}, a, { name: Str(a.name, 'Hesap'), limit: N(a.limit, 0, 1e12, 0), rate: N(a.rate, 0, 100, 0), open: N(a.open, -1e12, 1e12, 0), openDate: validDate(a.openDate) ? a.openDate : today() }));
   const pays = new Set(['nakit'].concat(o.cards.map(c => c.id), o.accts.map(a => a.id)));
   o.loans = o.loans.filter(okId).map(l => Object.assign({}, l, { name: Str(l.name, 'Kredi'), amount: N(l.amount, 0.01, 1e12, 0), count: Math.round(N(l.count, 0, 600, 0)), paid0: Math.round(N(l.paid0, 0, 600, 0)), day: N(l.day, 1, 31, 1), rate: N(l.rate, 0, 20, 0), pay: o.accts.some(a => a.id === l.pay) ? l.pay : 'nakit' })).filter(l => l.amount > 0);
