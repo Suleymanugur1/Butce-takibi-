@@ -880,7 +880,7 @@ function vOzet() {
   let yearFaiz = 0; for (let ym = M.slice(0, 4) + '-01'; ym <= M; ym = addM(ym, 1)) yearFaiz += monthCalc(ym).faiz;
   const kmhEst = M > ymOf(today()) ? 0 : r2((S.accts || []).reduce((a, ac) => { const p = postedInterest(ac, M); return a + (p ? Math.max(0, acctInterest(ac, M) - p.amount) : acctInterest(ac, M)); }, 0));
 
-  setTimeout(() => { if ($('#goalBtn')) $('#goalBtn').onclick = goalSheet; bindPie(); if ($('#updGo')) $('#updGo').onclick = () => { location.href = REL_URL; }; if ($('#toNeOlur')) $('#toNeOlur').onclick = () => go('neolur'); $$('[data-lr]').forEach(b => b.onclick = () => { go('krediler'); loanSheet(b.dataset.lr); });
+  setTimeout(() => { if ($('#goalBtn')) $('#goalBtn').onclick = goalSheet; bindPie(); if ($('#toNeOlur')) $('#toNeOlur').onclick = () => go('neolur'); $$('[data-lr]').forEach(b => b.onclick = () => { go('krediler'); loanSheet(b.dataset.lr); });
     $$('[data-w]').forEach(el => el.onclick = () => { const w = el.dataset.w; if (w === 'gelir' || w === 'gider') { resetForm(); form.kind = w; go('ekle'); } else go(w); }); });
   const hasCards = S.cards.length > 0, hasDebtStuff = hasCards || (S.loans || []).length > 0 || (S.accts || []).length > 0;
   const hasBir = S.tx.some(t => t.kind === 'birikim') || !!(S.goal && S.goal.amt);
@@ -905,7 +905,6 @@ function vOzet() {
     return (over.length ? `<div class="hint warn" style="margin:0 0 12px">⚠ Limit aşıldı: ${over.map(a => `${esc(a.name)} ${fmtTL0(acctBal(a, T))} (limit ${fmtTL0(a.limit)})`).join(', ')}</div>` : '')
       + (net > 1 ? `<div class="hint warn" style="margin:0 0 12px">Bu ay esnek hesaplardan net <b>${fmtTL0(net)}</b> borçlandın; bu para kalana gelir gibi yansıyor ama borç.</div>` : ''); })()}
   ${(() => { const miss = []; for (const c of S.cards) { const o = openStmt(c); for (const k of [1, 2]) { const y = addM(o, -k); if (asgMissed(c, y)) miss.push(`${esc(c.name)} ${ymLabel(y)}`); } } return miss.length ? `<div class="hint warn" style="margin:0 0 12px">⚠ Asgari ödeme yapılmamış görünüyor: ${miss.join(', ')}. Gecikme faizi işler ve kart kullanıma kapanabilir. Ödediysen Kartlar'dan ödemeyi kaydet.</div>` : ''; })()}
-  ${updBox()}
   ${upcomingBox()}
   ${statusBox()}
   ${hasDebtStuff ? costBox() : ''}
@@ -1408,8 +1407,7 @@ function vDiger() {
   $('#view').innerHTML = `<div class="box list">
     ${[['islemler', 'Tüm işlemler', 'Aylara göre liste, düzenle, sil'], ['duzenli', 'Düzenli ödemeler', 'Kira, fatura, abonelik… her ay kendiliğinden eklenir'], ['kategoriler', 'Kategoriler ve limitler', 'Aylık bütçe limiti koy, aşınca uyarı al'], ['neolur', 'Ne olur? hesapla', 'Harcamayı kısarsam, gelirim artarsa, borca fazladan ödersem'], ['yedek', 'Yedekle / Excel / geri yükle', 'Telefon değişirse verin kaybolmasın'], ['ayarlar', 'Ayarlar', 'Yazı boyutu, parmak izi kilidi, son ödeme hatırlatmaları']]
       .map(([k, t, s]) => `<div class="it" data-go="${k}"><div class="l"><div class="t">${t}</div><div class="s">${s}</div></div><div class="mute">›</div></div>`).join('')}
-  </div><div class="mute" style="text-align:center">Bütçe Defteri${VER ? ' · sürüm ' + esc(VER) : ''} · veriler yalnız bu telefonda tutulur</div>${updBox()}`;
-  if ($('#updGo')) $('#updGo').onclick = () => { location.href = REL_URL; };
+  </div><div class="mute" style="text-align:center">Bütçe Defteri${VER ? ' · sürüm ' + esc(VER) : ''} · veriler yalnız bu telefonda tutulur</div>`;
   $$('[data-go]').forEach(el => el.onclick = () => go(el.dataset.go));
 }
 /* ---------- Ne olur? senaryo ---------- */
@@ -1751,7 +1749,6 @@ function dayRollover() {
   if (!EDIT && form.date === old) form.date = t;
   return true;
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { const u = updInfo(); if (!u || Date.now() - u.t > 12 * 3600e3) checkUpdate(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && dayRollover()) { runRecurring(); runLoans(); if ($('#sheet').hidden) go(TAB); pushWidget(); scheduleNotifs(); } });
 setInterval(() => { if (dayRollover()) { runRecurring(); runLoans(); if ($('#sheet').hidden) go(TAB); pushWidget(); scheduleNotifs(); } }, 60000);
 // Klavye açıkken (ekran yüksekliği belirgin küçülünce) alt sekme çubuğunu gizle
@@ -1779,26 +1776,9 @@ function setupNative() {
 /* ---------- başlat ---------- */
 function applyZoom() { document.documentElement.style.zoom = S.zoom && S.zoom !== 1 ? S.zoom : ''; }
 applyZoom();
-/* ---------- Sürüm ve güncelleme kontrolü (günde en fazla bir kez, yalnız telefonda) ---------- */
+/* ---------- Sürüm numarası (Diğer'in altında gösterilir) ---------- */
 let VER = '';
-const REL_URL = 'https://github.com/Suleymanugur1/Butce-takibi-/releases/latest/download/ButceDefteri.apk';
-const verNum = v => (String(v || '').replace(/^v/, '').match(/^(\d+)\.(\d+)/) || []).slice(1).map(Number);
-const newer = (a, b) => { const x = verNum(a), y = verNum(b); return x.length === 2 && y.length === 2 && (x[0] > y[0] || (x[0] === y[0] && x[1] > y[1])); };
-function updInfo() { try { return JSON.parse(localStorage.getItem('bd-upd') || 'null'); } catch (e) { return null; } }
-function updBox() { const u = updInfo(); return VER && u && newer(u.tag, VER) ? `<div class="hint" style="margin:0 0 12px;display:flex;align-items:center;justify-content:space-between;gap:10px"><span>Yeni sürüm var: <b>${esc(String(u.tag).replace(/^v/, ''))}</b> (sende ${esc(VER)})</span><button class="btn sm" id="updGo">İndir</button></div>` : ''; }
-async function checkUpdate() {
-  try {
-    if (!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) return;
-    const A = window.Capacitor.Plugins && window.Capacitor.Plugins.App; if (A && A.getInfo) VER = (await A.getInfo()).version || '';
-    const u = updInfo(); if (u && Date.now() - u.t < 12 * 3600e3) { if ((TAB === 'ozet' || TAB === 'diger') && $('#sheet').hidden) go(TAB); return; }
-    const ac = new AbortController(), to = setTimeout(() => ac.abort(), 10000);
-    const r = await fetch('https://api.github.com/repos/Suleymanugur1/Butce-takibi-/releases/latest', { signal: ac.signal, headers: { Accept: 'application/vnd.github+json' } }); clearTimeout(to);
-    if (!r.ok) return; const j = await r.json(); const tag = j && typeof j.tag_name === 'string' && /^v?\d+\.\d+$/.test(j.tag_name) ? j.tag_name : null; if (!tag) return;
-    try { localStorage.setItem('bd-upd', JSON.stringify({ t: Date.now(), tag })); } catch (e) {}
-    if ((TAB === 'ozet' || TAB === 'diger') && $('#sheet').hidden) go(TAB);
-  } catch (e) { /* çevrimdışı: sessizce geç */ }
-}
-setTimeout(checkUpdate, 1500);
+(async () => { try { const A = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App; if (A && A.getInfo && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) { VER = (await A.getInfo()).version || ''; if (TAB === 'diger' && $('#sheet').hidden) go('diger'); } } catch (e) {} })();
 const DARKQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 function applyTheme() { const d = S.theme === 'dark' || (S.theme !== 'light' && DARKQ && DARKQ.matches); document.body.classList.toggle('dark', !!d); const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = d ? '#0b1220' : '#0f1b2d'; }
 applyTheme();
