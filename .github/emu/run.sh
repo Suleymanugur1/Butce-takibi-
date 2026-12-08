@@ -491,6 +491,30 @@ L1=$(echo "$P12" | grep -o '\[1sn[^]]*home=yok[^]]*\]' | grep -o 'önce=[0-9]* s
 b1=$(echo "$L1" | grep -o 'önce=[0-9]*' | cut -d= -f2); a1=$(echo "$L1" | grep -o 'sonra=[0-9]*' | cut -d= -f2)
 [ -n "$a1" ] && [ "$a1" -gt "$b1" ] && res PASS "12-hizli-kapatma-kalicilik" "$P12" || res FAIL "12-hizli-kapatma-kalicilik" "kayıttan 1 sn sonra süreç ölünce kayıt kayboldu:$P12"
 
+# ---------------------------------------------------------------- 13. yedekten geri yükleme (temiz kurulum + dosya seçici)
+log "== T13 geri yükleme"
+launch >/dev/null
+js "S.tx.push({id:'geriyukle1',kind:'gider',amount:9876.5,date:today(),cat:null,pay:'nakit',inst:1,note:'geriyukle'}); save(); return 1" >/dev/null
+N13=$(txn); C13=$(js 'return S.cards.length')
+js 'return JSON.stringify(Object.assign({}, S, {exported: new Date().toISOString()}))' > "$OUT/yedek13.json"
+adb shell mkdir -p /sdcard/Download; adb push "$OUT/yedek13.json" /sdcard/Download/butce-yedek-test.json >/dev/null
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/butce-yedek-test.json >/dev/null 2>&1
+adb shell pm clear $PKG >/dev/null; sleep 2
+launch >/dev/null; Z13=$(txn); log "temizlendi: tx=$Z13 (önce $N13, kart $C13)"
+tabtap diger; tap "document.querySelector('[data-go=yedek]')" "Yedekle"
+js 'document.querySelector("#im").scrollIntoView({block:"center"}); return 1' >/dev/null; sleep 1
+tap "document.querySelector('#im')" "Geri yükle"; sleep 4; shot 30_dosya_secici; log "seçici odak: $(focus)"
+XY=$(uifind text 'butce-yedek-test')
+if [ -z "$XY" ]; then
+  R=$(uifind text 'Show roots|Kökleri göster|roots'); [ -n "$R" ] && { adb shell input tap $R; sleep 2; }
+  D=$(uifind text '^(Downloads|İndirilenler)$'); [ -n "$D" ] && { adb shell input tap $D; sleep 3; }
+  shot 30b_indirilenler; XY=$(uifind text 'butce-yedek-test')
+fi
+if [ -n "$XY" ]; then adb shell input tap $XY; sleep 3; shot 31_onay; OK=$(uifind text '^(OK|Tamam|TAMAM)$'); [ -n "$OK" ] && { adb shell input tap $OK; sleep 3; }; fi
+fwd >/dev/null; shot 32_geri_yuklendi
+A13=$(txn); K13=$(js 'return S.cards.length'); G13=$(js "return S.tx.some(t=>t.id==='geriyukle1')"); TO13=$(js 'return document.querySelector("#toast").innerText')
+if [ "$Z13" = 0 ] && [ "$A13" = "$N13" ] && [ "$K13" = "$C13" ] && [ "$G13" = true ]; then res PASS "13-yedekten-geri-yukleme" "temiz kurulum tx=0 -> dosya seçiciden geri yükleme tx=$A13 kart=$K13; toast='$TO13'"; else res FAIL "13-yedekten-geri-yukleme" "önce=$N13/$C13 temiz=$Z13 sonra=$A13/$K13 iz=$G13 dosya=$XY toast='$TO13' odak=$(focus)"; fi
+
 # ---------------------------------------------------------------- günlük taraması
 sleep 2; kill $LOGPID 2>/dev/null
 grep -n -A25 "FATAL EXCEPTION" "$OUT/logcat.txt" > "$OUT/fatal.txt"
