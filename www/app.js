@@ -44,7 +44,8 @@ const DEF_CATS = [
   ['Abonelik', 'gider'], ['Sağlık', 'gider'], ['Giyim', 'gider'], ['Ev', 'gider'], ['Eğlence', 'gider'],
   ['Eğitim', 'gider'], ['Kredi', 'gider'], ['Faiz', 'gider'], ['Diğer', 'gider'], ['Maaş', 'gelir'], ['Ek gelir', 'gelir']
 ];
-const CARD_COLORS = ['#0f1b2d', '#7a1f2b', '#08573f', '#1d3f8f', '#5b3a8c', '#6e4800', '#334155', '#0b6e4f', '#8a5a00'];
+const CARD_COLORS = ['#0f1b2d', '#7a1f2b', '#08573f', '#1d3f8f', '#5b3a8c', '#6e4800', '#334155', '#0b6e4f', '#8a5a00',
+  '#000000', '#b91c1c', '#9f1239', '#be185d', '#c2410c', '#a16207', '#78350f', '#3f6212', '#15803d', '#0e7490', '#0369a1', '#4338ca', '#7e22ce', '#57534e'];
 const ASSETS = {
   GRA: { ad: 'Gram altın (24 ayar)', birim: 'gr' },
   YIA: { ad: '22 ayar bilezik', birim: 'gr' },
