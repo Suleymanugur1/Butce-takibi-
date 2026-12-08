@@ -56,7 +56,9 @@ launch() {
   local o; o=$(adb shell am start -W -n $PKG/.MainActivity 2>&1 | tr -d '\r' | grep -E "Status|Error|Warning" | tr '\n' ' ')
   sleep 1; local f; f=$(focus); log "am start: $o | odak: $f"
   if [[ "$f" != *MainActivity* ]]; then sleep 3; f=$(focus); [[ "$f" != *MainActivity* ]] && { log "ön planda değil, yeniden başlat"; adb shell am start -W -n $PKG/.MainActivity >/dev/null; }; fi
-  WV=""; fwd
+  WV=""; fwd && return 0
+  log "sayfa hazır değil; süreç=$(ash pidof $PKG) odak=$(focus) — bir kez daha başlatılıyor"
+  adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2; WV=""; fwd
 }
 restart() { adb shell am force-stop $PKG; sleep 2; launch; }
 
@@ -97,6 +99,8 @@ ash getprop ro.build.version.release > "$OUT/device.txt"
 ash dumpsys package com.google.android.webview | grep -m2 versionName >> "$OUT/device.txt"
 ash dumpsys package com.android.webview | grep -m2 versionName >> "$OUT/device.txt"
 cat "$OUT/device.txt"
+# açılıştan hemen sonra GMS süreçleri yeniden başlıyor ve bağımlı uygulamaları (WebView font sağlayıcısı) öldürüyor: oturmasını bekle
+for i in $(seq 1 60); do [ "$(ash getprop sys.boot_completed)" = 1 ] && break; sleep 2; done; sleep 30
 WSIZE=$(ash wm size | grep -o '[0-9]*x[0-9]*' | tail -1); SW=${WSIZE%x*}; SH=${WSIZE#*x}
 
 # ---------------------------------------------------------------- 0. release APK: açılış + yayımlanmış sürümün üstüne güncelleme
@@ -107,12 +111,14 @@ if [ -f "$APKS/old/ButceDefteri.apk" ]; then
   OV=$(ash dumpsys package $PKG | grep -m1 -o "versionName=[^ ]*")
   # eski sürümde arayüzden bir harcama gir (release'de DevTools yok: uiautomator + adb input)
   [ "$API" -ge 33 ] && { P=$(uifind text '^Allow$|^İzin ver$'); [ -n "$P" ] && adb shell input tap $P; sleep 1; }
-  P=$(uifind text 'Ekle$'); OLDTX=""
+  P=$(uifind text '^[^a-zA-Z]*Ekle$'); OLDTX=""
   if [ -n "$P" ]; then
     adb shell input tap $P; sleep 2
     E=$(uifind class android.widget.EditText)
     if [ -n "$E" ]; then set -- $E; adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); sleep 1; typetext "1234"; adb shell input keyevent 4; sleep 1
-      P=$(uifind text '^Kaydet$'); [ -n "$P" ] && { adb shell input tap $P; sleep 2; OLDTX=girildi; }
+      P=$(uifind text '^Kaydet$'); [ -n "$P" ] && { adb shell input tap $P; sleep 3; OLDTX=girildi; }
+      [ "$API" -ge 33 ] && { P=$(uifind text '^Allow$|^İzin ver$'); [ -n "$P" ] && adb shell input tap $P; }
+      sleep 6  # localStorage diske yazılsın
     fi
   fi
   shot 00c_yayimlanan_surum_kayit
@@ -132,17 +138,6 @@ adb uninstall $PKG >/dev/null
 log "== T1 açılış"
 adb install -r "$APKS/debug-v1.apk" | tail -1
 if launch; then
-  if [ "$API" -ge 33 ]; then
-    sleep 4; FP=$(focus); shot 01b_bildirim_izni
-    if [[ "$FP" == *ermission* ]]; then
-      P=$(uifind text '^Allow$|^İzin ver$'); [ -n "$P" ] && adb shell input tap $P; sleep 2
-      G=$(ash dumpsys package $PKG | grep -m1 "POST_NOTIFICATIONS: granted=true")
-      res PASS "6d-bildirim-izni-istegi" "ilk açılışta izin penceresi: $FP; Allow sonrası: ${G:-izin yok}"
-    else
-      res FAIL "6d-bildirim-izni-istegi" "ilk açılışta izin penceresi çıkmadı: $FP"; adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
-    fi
-    WV=""; fwd >/dev/null
-  else res SKIP "6d-bildirim-izni-istegi" "API $API: çalışma zamanı bildirim izni yok"; fi
   shot 01_acilis
   L=$(js 'return document.querySelector("#view").innerText.length')
   [ "$(js 'return /Kalan/.test(document.querySelector("#view").innerText)')" = "true" ] || L="$L (Özet çizilmedi)"
@@ -170,7 +165,17 @@ typetext "emutest"
 hidekb
 shot 03_form_dolu
 tap "document.querySelector('#saveTx')" "Kaydet"
-sleep 2.5
+sleep 3.5
+FP=$(focus); shot 04a_ilk_kayit_sonrasi
+if [ "$API" -ge 33 ]; then
+  if [[ "$FP" == *ermission* ]]; then
+    P=$(uifind text '^Allow$|^İzin ver$'); [ -n "$P" ] && adb shell input tap $P; sleep 2
+    G=$(ash dumpsys package $PKG | grep -m1 -o "POST_NOTIFICATIONS: granted=true")
+    res PASS "6d-bildirim-izni-istegi" "ilk kayıttan sonra izin penceresi: $FP; Allow sonrası: ${G:-izin yok}"
+  else
+    res FAIL "6d-bildirim-izni-istegi" "ilk kayıttan sonra izin penceresi çıkmadı: $FP"; adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
+  fi
+else res SKIP "6d-bildirim-izni-istegi" "API $API: çalışma zamanı bildirim izni yok"; fi
 N=$(txn)
 TX=$(js "const t=JSON.parse(localStorage.getItem('$KEY')).tx; return JSON.stringify(t.map(x=>({a:x.amount,c:x.cat&&S.cats.find(c=>c.id===x.cat).name,n:x.note,d:x.date})))")
 shot 04_kaydedildi
@@ -285,8 +290,11 @@ if [ -n "$P" ]; then
   P4=$(uifind text '^Bütçe Defteri$')
   for k in 1 2 3 4; do [ -n "$P4" ] && break; adb shell input swipe $((SW/2)) $((SH*3/4)) $((SW/2)) $((SH/3)) 400; sleep 1.5; P4=$(uifind text '^Bütçe Defteri$'); done
   [ -n "$P4" ] && { adb shell input tap $P4; sleep 2.5; }
+  adb shell input swipe $((SW/2)) $((SH*3/4)) $((SW/2)) $((SH/3)) 600; sleep 2
   shot 16c_widget_genisletildi
   P3=$(uifind text '^Bu ay$')
+  [ -z "$P3" ] && { adb shell input swipe $((SW/2)) $((SH*3/4)) $((SW/2)) $((SH/2)) 600; sleep 2; P3=$(uifind text '^Bu ay$'); shot 16c2_widget_kaydirildi; }
+  log "Bu ay etiketi: '$P3'"; cp "$OUT/ui.xml" "$OUT/ui_widget_listesi.xml"
   if [ -n "$P3" ]; then
     set -- $P3
     adb shell input draganddrop $1 $(( $2 - 200 )) $((SW/2)) $((SH/3)) 3000 || adb shell input swipe $1 $(( $2 - 200 )) $((SW/2)) $((SH/3)) 3000
@@ -397,6 +405,7 @@ S.tx.push({id:uid(),kind:'odeme',amount:3000,date:ymd(ym,Math.max(1,due-1)),cat:
 S.loans.push({id:'seedl',name:'SeedKredi',amount:2500,count:10,next:ymd(addM(ym,1),15),day:15,paid0:0,rate:3.2,pay:'nakit'});
 save(); return JSON.stringify({T,cut,due,open:openStmt(card('seedk')),prev:addM(ym,-1),prevDue:dueDate(card('seedk'),addM(ym,-1))});")
 log "tohum: $SEED"
+sleep 7
 restart
 tabtap kartlar
 KT=$(js 'return document.querySelector("#view").innerText')
@@ -462,6 +471,25 @@ js 'S.zoom=1; save(); applyZoom(); go("ozet"); return 1' >/dev/null
 [[ "$Z1" == *'"zoom":"1.25"'* && "$Z2" == *'"zoom":"1.25"'* && "$ZT" == *'"atBottom":"tabs"'* ]] && res PASS "11j-yazi-boyutu" "ayar: $Z1; yeniden açılış: $Z2; sekme çubuğu: $ZT" || res FAIL "11j-yazi-boyutu" "ayar: $Z1; yeniden açılış: $Z2; sekme çubuğu: $ZT"
 # bütün sekmelerin ekran görüntüsü (tohumlu veri)
 for t in ozet ekle kartlar krediler birikim diger; do tabtap $t >/dev/null; hidekb; sleep 0.5; shot "27_sekme_$t"; done
+
+# ---------------------------------------------------------------- 12. kayıttan hemen sonra süreç ölürse veri kalıyor mu? (localStorage gecikmeli yazımı)
+log "== T12 hızlı kapatma"
+P12=""
+for v in "1:yok" "1:home" "8:yok"; do
+  w=${v%%:*}; h=${v##*:}
+  launch >/dev/null
+  b=$(txn)
+  js "S.tx.push({id:uid(),kind:'gider',amount:77,date:today(),cat:null,pay:'nakit',inst:1,note:'hizli$w$h'}); save(); return S.tx.length" >/dev/null
+  [ "$h" = home ] && adb shell input keyevent 3
+  sleep $w; adb shell am force-stop $PKG; sleep 1
+  launch >/dev/null; a=$(txn)
+  P12="$P12 [${w}sn sonra force-stop, home=$h: önce=$b sonra=$a]"
+done
+log "T12: $P12"
+[[ "$P12" == *"home=yok: önce="* ]] && true
+L1=$(echo "$P12" | grep -o '\[1sn[^]]*home=yok[^]]*\]' | grep -o 'önce=[0-9]* sonra=[0-9]*')
+b1=$(echo "$L1" | grep -o 'önce=[0-9]*' | cut -d= -f2); a1=$(echo "$L1" | grep -o 'sonra=[0-9]*' | cut -d= -f2)
+[ -n "$a1" ] && [ "$a1" -gt "$b1" ] && res PASS "12-hizli-kapatma-kalicilik" "$P12" || res FAIL "12-hizli-kapatma-kalicilik" "kayıttan 1 sn sonra süreç ölünce kayıt kayboldu:$P12"
 
 # ---------------------------------------------------------------- günlük taraması
 sleep 2; kill $LOGPID 2>/dev/null
