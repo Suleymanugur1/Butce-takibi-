@@ -52,8 +52,13 @@ fwd() {
   done
   log "sayfa hazır değil"; return 1
 }
-launch() { adb shell am start -W -n $PKG/.MainActivity >/dev/null; WV=""; fwd; }
-restart() { adb shell am force-stop $PKG; sleep 1; launch; }
+launch() {
+  local o; o=$(adb shell am start -W -n $PKG/.MainActivity 2>&1 | tr -d '\r' | grep -E "Status|Error|Warning" | tr '\n' ' ')
+  sleep 1; local f; f=$(focus); log "am start: $o | odak: $f"
+  if [[ "$f" != *MainActivity* ]]; then sleep 3; f=$(focus); [[ "$f" != *MainActivity* ]] && { log "ön planda değil, yeniden başlat"; adb shell am start -W -n $PKG/.MainActivity >/dev/null; }; fi
+  WV=""; fwd
+}
+restart() { adb shell am force-stop $PKG; sleep 2; launch; }
 
 # Gerçek dokunma: öğenin DOM konumu + WebView ekran konumu -> adb shell input tap
 tap() {
@@ -67,6 +72,15 @@ tap() {
     js "($1).click(); return 1" >/dev/null; log "dokun(js) $2"
   fi
   sleep 1.3
+}
+# sekmeye dokun, açılmazsa (ilk dokunuş kaybolabiliyor) iki kez daha dene
+tabtap() {
+  for i in 1 2 3; do
+    tap "$(tabbtn $1)" "$1 sekmesi (deneme $i)"
+    [ "$(curtab)" = "$1" ] && return 0
+    log "sekme açılmadı: TAB=$(curtab) odak=$(focus)"; shot "tab_hata_${1}_$i"; WV=""; sleep 1
+  done
+  return 1
 }
 hidekb() { if ash dumpsys input_method | grep -q 'mInputShown=true'; then adb shell input keyevent 4; sleep 1; fi; }
 typetext() { adb shell input text "$1"; sleep 0.8; }
@@ -90,20 +104,45 @@ log "== T0 release"
 if [ -f "$APKS/old/ButceDefteri.apk" ]; then
   o=$(adb install "$APKS/old/ButceDefteri.apk" 2>&1 | tail -1)
   adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 8; shot 00a_yayimlanan_surum
+  OV=$(ash dumpsys package $PKG | grep -m1 -o "versionName=[^ ]*")
+  # eski sürümde arayüzden bir harcama gir (release'de DevTools yok: uiautomator + adb input)
+  [ "$API" -ge 33 ] && { P=$(uifind text '^Allow$|^İzin ver$'); [ -n "$P" ] && adb shell input tap $P; sleep 1; }
+  P=$(uifind text 'Ekle$'); OLDTX=""
+  if [ -n "$P" ]; then
+    adb shell input tap $P; sleep 2
+    E=$(uifind class android.widget.EditText)
+    if [ -n "$E" ]; then set -- $E; adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); sleep 1; typetext "1234"; adb shell input keyevent 4; sleep 1
+      P=$(uifind text '^Kaydet$'); [ -n "$P" ] && { adb shell input tap $P; sleep 2; OLDTX=girildi; }
+    fi
+  fi
+  shot 00c_yayimlanan_surum_kayit
   u=$(adb install -r "$APKS/release.apk" 2>&1 | tail -1)
   if [[ "$u" == *Success* ]]; then res PASS "10b-release-ustune-kurulum" "yayımlanan sürüm ($o) üstüne yeni release: $u"; else res FAIL "10b-release-ustune-kurulum" "$u"; fi
 else
   u=$(adb install "$APKS/release.apk" 2>&1 | tail -1); res SKIP "10b-release-ustune-kurulum" "eski sürüm indirilemedi; düz kurulum: $u"
 fi
 adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 10; shot 00b_release_acilis
+if [ "$OLDTX" = girildi ]; then
+  uidump; if grep -q "1.234" "$OUT/ui.xml"; then res PASS "10c-yayimlanan-ustune-veri" "$OV sürümünde girilen 1.234 ₺ güncelleme sonrası Özet'te görünüyor (00c, 00b)"; else res FAIL "10c-yayimlanan-ustune-veri" "$OV sürümünde girilen 1.234 ₺ güncellemeden sonra görünmüyor (00c, 00b; ui.xml)"; cp "$OUT/ui.xml" "$OUT/ui_10c.xml"; fi
+else res SKIP "10c-yayimlanan-ustune-veri" "eski sürümde ($OV) arayüzden kayıt girilemedi (00a, 00c)"; fi
 if alive && ! grep -q "FATAL EXCEPTION" "$OUT/logcat.txt"; then res PASS "1a-release-acilis" "süreç ayakta, FATAL yok ($(focus))"; else res FAIL "1a-release-acilis" "süreç ölü ya da FATAL"; fi
 adb uninstall $PKG >/dev/null
 
 # ---------------------------------------------------------------- 1. debug: açılış, beyaz ekran
 log "== T1 açılış"
 adb install -r "$APKS/debug-v1.apk" | tail -1
-[ "$API" -ge 33 ] && adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
 if launch; then
+  if [ "$API" -ge 33 ]; then
+    sleep 4; FP=$(focus); shot 01b_bildirim_izni
+    if [[ "$FP" == *ermission* ]]; then
+      P=$(uifind text '^Allow$|^İzin ver$'); [ -n "$P" ] && adb shell input tap $P; sleep 2
+      G=$(ash dumpsys package $PKG | grep -m1 "POST_NOTIFICATIONS: granted=true")
+      res PASS "6d-bildirim-izni-istegi" "ilk açılışta izin penceresi: $FP; Allow sonrası: ${G:-izin yok}"
+    else
+      res FAIL "6d-bildirim-izni-istegi" "ilk açılışta izin penceresi çıkmadı: $FP"; adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
+    fi
+    WV=""; fwd >/dev/null
+  else res SKIP "6d-bildirim-izni-istegi" "API $API: çalışma zamanı bildirim izni yok"; fi
   shot 01_acilis
   L=$(js 'return document.querySelector("#view").innerText.length')
   [ "$(js 'return /Kalan/.test(document.querySelector("#view").innerText)')" = "true" ] || L="$L (Özet çizilmedi)"
@@ -113,9 +152,12 @@ else
   shot 01_acilis_hata; res FAIL "1-acilis" "sayfa hazır olmadı ($(focus))"
 fi
 
+IN=$(js "const r=[]; for (const o of [{style:'currency',currency:'TRY',maximumFractionDigits:0},{style:'currency',currency:'TRY',minimumFractionDigits:0,maximumFractionDigits:0},{style:'currency',currency:'TRY',maximumFractionDigits:2}]) { try { r.push(new Intl.NumberFormat('tr-TR',o).format(1234.5)); } catch (e) { r.push('HATA ' + e.message); } } return r.join(' | ') + ' | UA ' + navigator.userAgent.match(/Chrome\\/[0-9.]+/)")
+[[ "$IN" == *HATA* ]] && res FAIL "1e-intl-fmtTL0" "fmtTL0 seçenekleri (max0 | min0+max0 | max2): $IN" || res PASS "1e-intl-fmtTL0" "$IN"
+
 # ---------------------------------------------------------------- 2. gezinme + harcama girme (adb input)
 log "== T2 harcama"
-tap "$(tabbtn ekle)" "Ekle sekmesi"
+tabtap ekle
 [ "$(curtab)" = "ekle" ] && res PASS "2a-sekme-dokunma" "adb tap ile Ekle açıldı" || res FAIL "2a-sekme-dokunma" "TAB=$(curtab)"
 shot 02_ekle
 tap "document.querySelector('#amt')" "tutar"
@@ -325,6 +367,101 @@ V2=$(ash dumpsys package $PKG | grep -m1 versionCode)
 launch; A10=$(txn); OZ10=$(js 'return document.querySelector("#view").innerText')
 shot 20_guncelleme_sonrasi
 if [[ "$U10" == *Success* ]] && [ "$A10" = "$B10" ] && [ -n "$A10" ] && [ "$A10" != 0 ]; then res PASS "10a-guncelleme-veri" "$V1 -> $V2 ($U10); tx önce=$B10 sonra=$A10"; else res FAIL "10a-guncelleme-veri" "$V1 -> $V2 ($U10); tx önce=$B10 sonra=$A10"; fi
+
+# ---------------------------------------------------------------- 11. yeni özellikler: devir, tahmini faiz, Hangi borç pahalı?, kısmi ödeme, gelir, klavye, yazı boyutu
+log "== T11 yeni özellikler"
+launch
+# gelir ekleme (UI)
+tabtap ekle
+tap "document.querySelector('.seg button[data-k=gelir]')" "Gelir"
+tap "document.querySelector('#amt')" "tutar"; typetext "25000"
+KB=$(js 'return JSON.stringify({kb: document.body.classList.contains("kb"), tabs: getComputedStyle(document.querySelector("#tabs")).display, ih: innerHeight, vv: window.visualViewport ? visualViewport.height : null})')
+IMS=$(ash dumpsys input_method | grep -o 'mInputShown=[a-z]*' | head -1)
+shot 21a_klavye_acik
+hidekb; sleep 1
+KB2=$(js 'return JSON.stringify({kb: document.body.classList.contains("kb"), tabs: getComputedStyle(document.querySelector("#tabs")).display})')
+shot 21b_klavye_kapali
+[[ "$KB" == *'"kb":true'* && "$KB" == *'"tabs":"none"'* && "$KB2" == *'"tabs":"flex"'* || "$KB" == *'"kb":true'* && "$KB2" == *'"kb":false'* ]] && res PASS "11a-klavye-sekme-gizleme" "açık: $KB ($IMS); kapalı: $KB2" || res FAIL "11a-klavye-sekme-gizleme" "açık: $KB ($IMS); kapalı: $KB2"
+tap "document.querySelector('#saveTx')" "Kaydet (gelir)"; sleep 2
+GL=$(js "return JSON.stringify(S.tx.filter(t=>t.kind==='gelir').map(t=>({a:t.amount,c:catName(t.cat),d:t.date})))")
+[[ "$GL" == *25000* ]] && res PASS "11b-gelir-ekle" "$GL" || res FAIL "11b-gelir-ekle" "gelir kaydı yok: $GL; toast=$(js 'return document.querySelector("#toast").innerText')"
+
+# veri tohumlama: geçen ekstresi kısmen ödenmiş kart (devir) + faizli kredi
+SEED=$(js "
+const T=today(), d=+T.slice(8), ym=ymOf(T), due=Math.max(1,d-3), cut=Math.min(28,d+10);
+S.cards=S.cards.filter(c=>c.id!=='seedk'); S.tx=S.tx.filter(t=>t.pay!=='seedk'&&t.card!=='seedk'); S.loans=(S.loans||[]).filter(l=>l.id!=='seedl');
+S.cards.push({id:'seedk',name:'SeedKart',cut,due,limit:40000,color:CARD_COLORS[2],rate:0,per:{}});
+const mk=S.cats.find(c=>c.name==='Market').id;
+S.tx.push({id:uid(),kind:'gider',amount:10000,date:ymd(addM(ym,-1),cut-5),cat:mk,pay:'seedk',inst:1,note:'seed harcama'});
+S.tx.push({id:uid(),kind:'odeme',amount:3000,date:ymd(ym,Math.max(1,due-1)),cat:null,pay:'nakit',card:'seedk',stmt:addM(ym,-1),inst:1,note:'seed odeme'});
+S.loans.push({id:'seedl',name:'SeedKredi',amount:2500,count:10,next:ymd(addM(ym,1),15),day:15,paid0:0,rate:3.2,pay:'nakit'});
+save(); return JSON.stringify({T,cut,due,open:openStmt(card('seedk')),prev:addM(ym,-1),prevDue:dueDate(card('seedk'),addM(ym,-1))});")
+log "tohum: $SEED"
+restart
+tabtap kartlar
+KT=$(js 'return document.querySelector("#view").innerText')
+echo "$KT" > "$OUT/kartlar_metni.txt"
+js 'const b=[...document.querySelectorAll("#view .box")].find(x=>/SeedKart/.test(x.innerText)); if (b) b.scrollIntoView({block:"start"}); return 1' >/dev/null; sleep 1
+shot 22a_kartlar_devir
+DV=$(echo "$KT" | grep -c "Devretti"); FZ=$(echo "$KT" | grep -o "Faiz eklenmedi · tahmini [^›]*" | head -1); DI=$(echo "$KT" | grep -o "içinde önceki ekstreden devreden [^·]*" | head -1)
+[ "$DV" -ge 1 ] && [ -n "$DI" ] && res PASS "11c-devretti-etiketi" "Devretti x$DV; '$DI'" || res FAIL "11c-devretti-etiketi" "Devretti=$DV; devreden='$DI'; tohum=$SEED (kartlar_metni.txt)"
+[[ "$FZ" == *280,28* ]] && res PASS "11d-faiz-eklenmedi-link" "'$FZ' (beklenen 7.000 × %3,08 × 30/30 × 1,3 = 280,28)" || res FAIL "11d-faiz-eklenmedi-link" "link: '$FZ' (beklenen ~₺280,28)"
+tap "document.querySelector('[data-kfz]')" "Faiz eklenmedi linki"; sleep 1
+FS=$(js 'return document.querySelector("#sheet").hidden ? "KAPALI" : document.querySelector("#sheetBox").innerText.replace(/\n+/g," | ")')
+shot 22b_faiz_sayfasi
+[[ "$FS" == *"tahmini faiz"* && "$FS" == *"Faiz + vergi"* ]] && res PASS "11e-faiz-sayfasi" "$(echo "$FS" | cut -c1-400)" || res FAIL "11e-faiz-sayfasi" "$(echo "$FS" | cut -c1-400)"
+hidekb
+tap "document.querySelector('#fok')" "Faizi ekle"; sleep 1.5
+FT=$(js 'return document.querySelector("#toast").innerText')
+FX=$(js "return JSON.stringify(S.tx.filter(t=>t.cfz).map(t=>({a:t.amount,d:t.date,cfz:t.cfz,st:stmtFor(card(t.pay),t.date)})))")
+KT2=$(js 'return document.querySelector("#view").innerText')
+shot 22c_faiz_eklendi
+[[ "$FX" == *280.28* ]] && ! echo "$KT2" | grep -q "Faiz eklenmedi" && res PASS "11f-faiz-ekle" "toast='$FT'; $FX; link kayboldu" || res FAIL "11f-faiz-ekle" "toast='$FT'; $FX; link hâlâ: $(echo "$KT2" | grep -c 'Faiz eklenmedi')"
+# kısmi kart ödemesi (UI): açık ekstre için Öde ›
+OP=$(js "return openStmt(card('seedk'))")
+tap "document.querySelector('[data-st=\"seedk|$OP\"]')" "Öde ($OP)"; sleep 1
+tap "document.querySelector('#sPay')" "Ödeme yap"; sleep 1
+js 'document.querySelector("#pa").value=""; return 1' >/dev/null
+tap "document.querySelector('#pa')" "ödeme tutarı"; typetext "1000"; hidekb
+shot 23a_kismi_odeme_formu
+tap "document.querySelector('#ps')" "Ödemeyi kaydet"; sleep 1
+PT=$(js 'return document.querySelector("#toast").innerText')
+PR=$(js "return JSON.stringify({paid:payRaw(card('seedk'),'$OP'), rem:stmtRemain(card('seedk'),'$OP'), tot:stmtTotal(card('seedk'),'$OP')})")
+shot 23b_kismi_odeme_sonrasi
+[[ "$PR" == *'"paid":1000'* ]] && res PASS "11g-kismi-kart-odemesi" "toast='$PT'; $PR" || res FAIL "11g-kismi-kart-odemesi" "toast='$PT'; $PR"
+# Özet: Hangi borç pahalı?
+tabtap ozet
+OZ3=$(js 'const b=[...document.querySelectorAll("#view .box")].find(x=>/Hangi borç pahalı/.test(x.innerText)); if(!b) return "YOK"; b.scrollIntoView({block:"start"}); return b.innerText.replace(/\n+/g," | ")')
+sleep 1; shot 24_hangi_borc_pahali
+[[ "$OZ3" == *SeedKart* && "$OZ3" == *SeedKredi* ]] && res PASS "11h-hangi-borc-pahali" "$(echo "$OZ3" | cut -c1-600)" || res FAIL "11h-hangi-borc-pahali" "$(echo "$OZ3" | cut -c1-600)"
+OZA=$(js 'return document.querySelector("#view").innerText.replace(/\n+/g," | ")'); echo "$OZA" > "$OUT/ozet_tohumlu.txt"
+js 'window.scrollTo(0,0); return 1' >/dev/null; sleep 0.5; shot 24b_ozet_ust
+# kart detayı: Devretti etiketi ekstre listesinde
+tabtap kartlar
+tap "document.querySelector('[data-det=seedk]')" "ekstre ayrıntısı"; sleep 1
+DT=$(js 'return document.querySelector("#sheetBox").innerText.replace(/\n+/g," | ")')
+shot 25_kart_ayrinti
+log "kart ayrıntısı: $(echo "$DT" | cut -c1-500)"
+adb shell input keyevent 4; sleep 1
+# widget verisi tohumlu durumda
+sleep 2; WP2=$(ash run-as $PKG cat shared_prefs/butce_widget.xml); echo "$WP2" > "$OUT/butce_widget_tohumlu.xml"
+[[ "$WP2" == *SeedKart* ]] && res PASS "11i-widget-verisi-tohumlu" "$(echo "$WP2" | grep -o 'name="data">[^<]*' | head -c 500)" || res FAIL "11i-widget-verisi-tohumlu" "$(echo "$WP2" | head -c 300)"
+for w in DueWidget MonthWidget; do adb shell am broadcast -a android.appwidget.action.APPWIDGET_UPDATE -n $PKG/.$w >/dev/null; done
+
+# yazı boyutu
+tabtap diger; tap "document.querySelector('[data-go=ayarlar]')" "Ayarlar"
+tap "document.querySelector('#fz [data-z=\"1.25\"]')" "Çok büyük"; sleep 1
+Z1=$(js 'return JSON.stringify({zoom: document.documentElement.style.zoom, S: S.zoom})')
+shot 26a_yazi_cok_buyuk_ayarlar
+js 'go("ozet"); return 1' >/dev/null; sleep 1
+ZT=$(js 'const t=document.querySelector("#tabs").getBoundingClientRect(), e=document.elementFromPoint(innerWidth/2, innerHeight-5); return JSON.stringify({tabsTop:t.top, tabsBottom:t.bottom, ih:innerHeight, atBottom: e && (e.closest("#tabs") ? "tabs" : e.tagName+"#"+e.id+"."+e.className)})')
+shot 26b_yazi_cok_buyuk_ozet
+js 'go("kartlar"); return 1' >/dev/null; sleep 1; shot 26c_yazi_cok_buyuk_kartlar
+restart; Z2=$(js 'return JSON.stringify({zoom: document.documentElement.style.zoom, S: S.zoom})'); shot 26d_yazi_yeniden_acilis
+js 'S.zoom=1; save(); applyZoom(); go("ozet"); return 1' >/dev/null
+[[ "$Z1" == *'"zoom":"1.25"'* && "$Z2" == *'"zoom":"1.25"'* && "$ZT" == *'"atBottom":"tabs"'* ]] && res PASS "11j-yazi-boyutu" "ayar: $Z1; yeniden açılış: $Z2; sekme çubuğu: $ZT" || res FAIL "11j-yazi-boyutu" "ayar: $Z1; yeniden açılış: $Z2; sekme çubuğu: $ZT"
+# bütün sekmelerin ekran görüntüsü (tohumlu veri)
+for t in ozet ekle kartlar krediler birikim diger; do tabtap $t >/dev/null; hidekb; sleep 0.5; shot "27_sekme_$t"; done
 
 # ---------------------------------------------------------------- günlük taraması
 sleep 2; kill $LOGPID 2>/dev/null
