@@ -65,7 +65,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .kpi.dark .k{color:#aab6c8}
 .cardhead{border-radius:12px;padding:14px;color:#fff;margin-bottom:10px}
 .tag{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:8px;background:#e7ebf0;color:var(--mute)}
-.tag.open{background:#dbeafe;color:#1e3a8a} .tag.paid{background:#dcfce7;color:#14532d} .tag.due{background:#fee2e2;color:#7f1d1d}
+.tag.open{background:#dbeafe;color:#1e3a8a} .tag.paid{background:#dcfce7;color:#14532d} .tag.due{background:#fee2e2;color:#7f1d1d} .tag.dv{background:#fef3c7;color:#78350f}
 .link{background:none;border:0;color:var(--blue);font-weight:600;padding:4px 0}
 #sheet{position:fixed;inset:0;background:rgba(15,27,45,.45);z-index:20;display:flex;align-items:flex-end}
 #sheetBox{background:#fff;width:100%;max-height:88vh;overflow:auto;border-radius:18px 18px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom) + 18px)}
@@ -85,3 +85,27 @@ table.st td:last-child{white-space:nowrap}
 .seg button.on.birikim{color:#1d4ed8}
 
 #tabs button{font-size:11px}
+.chip{min-height:40px}
+#monthnav button{width:40px;height:40px}
+.link{padding:10px 0}
+#toast.top{top:calc(env(safe-area-inset-top) + 12px);bottom:auto}
+#toast .undo{margin-left:12px;background:#fff;color:#0f1b2d;border:0;border-radius:8px;padding:6px 10px;font-weight:700}
+#toast{display:flex;align-items:center;justify-content:space-between}
+#toast[hidden]{display:none!important}
+/* taşma ve okunabilirlik */
+.cardhead .row>div:first-child{min-width:0;flex:1}
+.cardhead .row>div:last-child{flex:none;max-width:50%;text-align:right;overflow-wrap:anywhere}
+.cardhead .big{font-size:clamp(17px,6vw,22px);overflow-wrap:anywhere}
+.chip{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+table.st td:first-child{overflow-wrap:anywhere}
+table.st td:last-child{white-space:normal}
+table.st td:last-child b,table.st td:last-child span{white-space:nowrap}
+.t,.chip,td:first-child{unicode-bidi:plaintext}
+#tabs button{font-size:12px} .tag{font-size:12px}
+.link{min-height:36px}
+input[type=checkbox]{width:24px!important;height:24px!important}
+#view{max-width:680px;margin:0 auto}
+body.kb #tabs{display:none} body.kb #view{padding-bottom:16px}
+#saveTx{position:sticky;bottom:calc(env(safe-area-inset-bottom) + 70px);z-index:4;box-shadow:0 -6px 14px rgba(255,255,255,.9)}
+body.kb #saveTx{bottom:8px}
+@media (orientation:landscape) and (max-height:450px){#tabs button{flex-direction:row;gap:6px;padding:6px 0}#topbar{padding-top:6px;padding-bottom:6px}}
