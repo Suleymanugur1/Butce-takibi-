@@ -126,7 +126,7 @@ body.kb #saveTx{bottom:8px}
 .cnext{margin-top:10px;font-size:13px;background:rgba(0,0,0,.18);border-radius:8px;padding:6px 9px}
 svg [data-tip]{cursor:pointer}
 /* ---- koyu tema ---- */
-body.dark{--bg:#0b1220;--card:#131c2c;--line:#25324a;--ink:#e6ebf2;--mute:#9aa7ba;--acc:#2fa37a;--acc2:#238a66;--red:#f26b5e;--amber:#f0a44b;--blue:#7aa2ff}
+html.dark,body.dark{--bg:#0b1220;--card:#131c2c;--line:#25324a;--ink:#e6ebf2;--mute:#9aa7ba;--acc:#2fa37a;--acc2:#238a66;--red:#f26b5e;--amber:#f0a44b;--blue:#7aa2ff}
 body.dark .box h3,body.dark #sheetBox h2{color:#d6deea}
 body.dark #tabs,body.dark #sheetBox,body.dark .chip,body.dark .fld,body.dark .seg button.on{background:#131c2c}
 body.dark #tabs{border-top-color:var(--line)}
@@ -151,3 +151,4 @@ body.dark [style*="color:#1d4ed8"]{color:#9db8ff!important} body.dark [style*="c
 body.dark input[type=month],body.dark input[type=date]{color-scheme:dark}
 body.dark .bar i[style*="var(--navy)"]{background:#8ea3c4!important}
 body.dark svg [stroke="#1d4ed8"]{stroke:#7aa2ff} body.dark [style*="background:#1d4ed8"]{background:#7aa2ff!important}
+html.dark{color-scheme:dark} html.dark input[type=checkbox]{accent-color:#2fa37a}

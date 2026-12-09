@@ -1798,7 +1798,7 @@ async function checkUpdate() {
 }
 (async () => { try { const A = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App; if (A && A.getInfo && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) { VER = (await A.getInfo()).version || ''; if (TAB === 'diger' && $('#sheet').hidden) go('diger'); } } catch (e) {} })();
 const DARKQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-function applyTheme() { const d = S.theme === 'dark' || (S.theme !== 'light' && DARKQ && DARKQ.matches); document.body.classList.toggle('dark', !!d); const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = d ? '#0b1220' : '#0f1b2d'; }
+function applyTheme() { const d = S.theme === 'dark' || (S.theme !== 'light' && DARKQ && DARKQ.matches); document.body.classList.toggle('dark', !!d); document.documentElement.classList.toggle('dark', !!d); const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = d ? '#0b1220' : '#0f1b2d'; }
 applyTheme();
 if (DARKQ) { const f = () => applyTheme(); DARKQ.addEventListener ? DARKQ.addEventListener('change', f) : DARKQ.addListener && DARKQ.addListener(f); }
 // Grafiklerde dokununca değer
