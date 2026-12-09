@@ -102,6 +102,10 @@ cat "$OUT/device.txt"
 # açılıştan hemen sonra GMS süreçleri yeniden başlıyor ve bağımlı uygulamaları (WebView font sağlayıcısı) öldürüyor: oturmasını bekle
 for i in $(seq 1 60); do [ "$(ash getprop sys.boot_completed)" = 1 ] && break; sleep 2; done; sleep 30
 WSIZE=$(ash wm size | grep -o '[0-9]*x[0-9]*' | tail -1); SW=${WSIZE%x*}; SH=${WSIZE#*x}
+# donan sistem uygulamalarının "yanıt vermiyor" pencerelerini kapat/gizle (dokunuşları yutuyor)
+ash settings put global hide_error_dialogs 1 >/dev/null 2>&1
+ash settings put secure anr_show_background 0 >/dev/null 2>&1
+anrkapat() { for k in 1 2 3; do X=$(uifind text '^(Wait|Beklet|Bekle)$'); [ -n "$X" ] && { adb shell input tap $X; sleep 1; } || break; done; }
 
 # ---------------------------------------------------------------- 0. release APK: açılış + yayımlanmış sürümün üstüne güncelleme
 log "== T0 release"
@@ -152,13 +156,13 @@ IN=$(js "const r=[]; for (const o of [{style:'currency',currency:'TRY',maximumFr
 
 # ---------------------------------------------------------------- 14. uygulama içinden indir ve güncelle
 log "== T14 uygulama içi güncelleme"
-launch >/dev/null
+anrkapat; launch >/dev/null; anrkapat
 C14a=$(js 'return (await Capacitor.Plugins.Updater.canInstall()).ok')
 adb shell appops set $PKG REQUEST_INSTALL_PACKAGES allow >/dev/null 2>&1
 C14b=$(js 'return (await Capacitor.Plugins.Updater.canInstall()).ok')
 R14=$(js 'try { await Capacitor.Plugins.Updater.downloadAndInstall(); return "ok" } catch (e) { return "ERR " + e.message }')
-sleep 5; F14=$(focus); shot 40_kurulum_ekrani
-if [ "$R14" = ok ] && echo "$F14" | grep -qi "packageinstaller"; then res PASS "14-uygulama-ici-guncelleme" "izin önce=$C14a sonra=$C14b; indirildi, kurulum ekranı açıldı ($F14)"; else res FAIL "14-uygulama-ici-guncelleme" "izin önce=$C14a sonra=$C14b sonuç=$R14 odak=$F14"; fi
+sleep 5; anrkapat; F14=$(focus); A14=$(adb shell dumpsys activity activities | grep -i -m1 -o "packageinstaller[^ ]*"); shot 40_kurulum_ekrani
+if [ "$R14" = ok ] && { echo "$F14" | grep -qi "packageinstaller" || [ -n "$A14" ]; }; then res PASS "14-uygulama-ici-guncelleme" "izin önce=$C14a sonra=$C14b; indirildi, kurulum ekranı açıldı (odak=$F14 etkinlik=$A14)"; else res FAIL "14-uygulama-ici-guncelleme" "izin önce=$C14a sonra=$C14b sonuç=$R14 odak=$F14 etkinlik=$A14"; fi
 adb shell input keyevent KEYCODE_BACK; sleep 1
 
 # ---------------------------------------------------------------- 2. gezinme + harcama girme (adb input)
