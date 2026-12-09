@@ -1783,6 +1783,22 @@ let VER = '';
 const REL_URL = 'https://github.com/Suleymanugur1/Butce-takibi-/releases/latest/download/ButceDefteri.apk';
 const verNum = v => (String(v || '').replace(/^v/, '').match(/^(\d+)\.(\d+)/) || []).slice(1).map(Number);
 const newer = (a, b) => { const x = verNum(a), y = verNum(b); return x.length === 2 && y.length === 2 && (x[0] > y[0] || (x[0] === y[0] && x[1] > y[1])); };
+async function installUpdate() {
+  const U = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Updater, btn = $('#updGo'), out = $('#updOut');
+  const fallback = msg => { if ($('#updOut')) { $('#updOut').insertAdjacentHTML('beforeend', `<div class="red" style="margin-top:6px">${esc(msg)}</div><button class="link" id="updWeb">Tarayıcıyla indir ›</button>`); $('#updWeb').onclick = () => { location.href = REL_URL; }; } };
+  if (!U || !U.downloadAndInstall) { location.href = REL_URL; return; }
+  try {
+    const ok = (await U.canInstall()).ok;
+    if (!ok) { if (out) out.insertAdjacentHTML('beforeend', '<div class="hint" style="margin-top:8px">Android bir kereliğine izin istiyor: açılan ekranda <b>“Bu kaynaktan izin ver”</b>i aç, geri gel ve “İndir ve güncelle”ye tekrar bas.</div>'); await U.openInstallSettings(); return; }
+    if (btn) { btn.disabled = true; btn.textContent = 'İndiriliyor…'; }
+    const h = await U.addListener('progress', e => { if ($('#updGo')) $('#updGo').textContent = `İndiriliyor %${e.pct}`; });
+    try { await U.downloadAndInstall(); } finally { try { h.remove(); } catch (e) {} }
+    if ($('#updGo')) { $('#updGo').disabled = false; $('#updGo').textContent = 'İndir ve güncelle'; }
+  } catch (e) {
+    if ($('#updGo')) { $('#updGo').disabled = false; $('#updGo').textContent = 'İndir ve güncelle'; }
+    fallback('İndirilemedi' + (e && e.message ? ': ' + e.message : '') + '. İnternetini kontrol et ya da tarayıcıyla indir.');
+  }
+}
 async function checkUpdate() {
   const out = $('#updOut'); if (!out) return; out.innerHTML = '<span class="mute">Kontrol ediliyor…</span>';
   try {
@@ -1791,9 +1807,9 @@ async function checkUpdate() {
     if (!r.ok) throw new Error('http'); const j = await r.json(); const tag = j && typeof j.tag_name === 'string' && /^v?\d+\.\d+$/.test(j.tag_name) ? j.tag_name.replace(/^v/, '') : null; if (!tag) throw new Error('tag');
     if (!$('#updOut')) return;
     $('#updOut').innerHTML = !VER ? `En son sürüm: <b>${esc(tag)}</b> <button class="btn sm" id="updGo">İndir</button>`
-      : newer(tag, VER) ? `<b>Yeni sürüm var: ${esc(tag)}</b> (sende ${esc(VER)}) <button class="btn sm" id="updGo">İndir</button><div class="mute" style="margin-top:4px">İndirdiğin dosyayı açıp “Güncelle”ye bas; verilerin silinmez.</div>`
+      : newer(tag, VER) ? `<b>Yeni sürüm var: ${esc(tag)}</b> (sende ${esc(VER)})<button class="btn" id="updGo" style="margin-top:8px">İndir ve güncelle</button><div class="mute" style="margin-top:4px">Android'in açtığı ekranda “Güncelle”ye bas; verilerin silinmez.</div>`
       : `<span class="grn">Son sürümü kullanıyorsun (${esc(VER)}).</span>`;
-    if ($('#updGo')) $('#updGo').onclick = () => { location.href = REL_URL; };
+    if ($('#updGo')) $('#updGo').onclick = installUpdate;
   } catch (e) { if ($('#updOut')) $('#updOut').innerHTML = '<span class="red">Kontrol edilemedi; internet bağlantını kontrol et.</span>'; }
 }
 (async () => { try { const A = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App; if (A && A.getInfo && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) { VER = (await A.getInfo()).version || ''; if (TAB === 'diger' && $('#sheet').hidden) go('diger'); } } catch (e) {} })();
