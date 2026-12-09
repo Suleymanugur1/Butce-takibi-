@@ -1407,7 +1407,9 @@ function vDiger() {
   $('#view').innerHTML = `<div class="box list">
     ${[['islemler', 'Tüm işlemler', 'Aylara göre liste, düzenle, sil'], ['duzenli', 'Düzenli ödemeler', 'Kira, fatura, abonelik… her ay kendiliğinden eklenir'], ['kategoriler', 'Kategoriler ve limitler', 'Aylık bütçe limiti koy, aşınca uyarı al'], ['neolur', 'Ne olur? hesapla', 'Harcamayı kısarsam, gelirim artarsa, borca fazladan ödersem'], ['yedek', 'Yedekle / Excel / geri yükle', 'Telefon değişirse verin kaybolmasın'], ['ayarlar', 'Ayarlar', 'Yazı boyutu, parmak izi kilidi, son ödeme hatırlatmaları']]
       .map(([k, t, s]) => `<div class="it" data-go="${k}"><div class="l"><div class="t">${t}</div><div class="s">${s}</div></div><div class="mute">›</div></div>`).join('')}
-  </div><div class="mute" style="text-align:center">Bütçe Defteri · veriler yalnız bu telefonda tutulur</div>`;
+  </div><div class="mute" style="text-align:center">Bütçe Defteri${VER ? ' · sürüm ' + esc(VER) : ''} · veriler yalnız bu telefonda tutulur</div>
+  <div class="box" style="margin-top:12px"><div class="row"><b>Güncelleme</b><button class="btn sm sec" id="updChk">Güncelleme var mı?</button></div><div id="updOut" style="margin-top:8px"></div></div>`;
+  $('#updChk').onclick = checkUpdate;
   $$('[data-go]').forEach(el => el.onclick = () => go(el.dataset.go));
 }
 /* ---------- Ne olur? senaryo ---------- */
@@ -1776,8 +1778,43 @@ function setupNative() {
 /* ---------- başlat ---------- */
 function applyZoom() { document.documentElement.style.zoom = S.zoom && S.zoom !== 1 ? S.zoom : ''; }
 applyZoom();
+/* ---------- Sürüm numarası ve elle güncelleme kontrolü (yalnız kullanıcı dokununca) ---------- */
+let VER = '';
+const REL_URL = 'https://github.com/Suleymanugur1/Butce-takibi-/releases/latest/download/ButceDefteri.apk';
+const verNum = v => (String(v || '').replace(/^v/, '').match(/^(\d+)\.(\d+)/) || []).slice(1).map(Number);
+const newer = (a, b) => { const x = verNum(a), y = verNum(b); return x.length === 2 && y.length === 2 && (x[0] > y[0] || (x[0] === y[0] && x[1] > y[1])); };
+async function installUpdate() {
+  const U = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Updater, btn = $('#updGo'), out = $('#updOut');
+  const fallback = msg => { if ($('#updOut')) { $('#updOut').insertAdjacentHTML('beforeend', `<div class="red" style="margin-top:6px">${esc(msg)}</div><button class="link" id="updWeb">Tarayıcıyla indir ›</button>`); $('#updWeb').onclick = () => { location.href = REL_URL; }; } };
+  if (!U || !U.downloadAndInstall) { location.href = REL_URL; return; }
+  try {
+    const ok = (await U.canInstall()).ok;
+    if (!ok) { if (out) out.insertAdjacentHTML('beforeend', '<div class="hint" style="margin-top:8px">Android bir kereliğine izin istiyor: açılan ekranda <b>“Bu kaynaktan izin ver”</b>i aç, geri gel ve “İndir ve güncelle”ye tekrar bas.</div>'); await U.openInstallSettings(); return; }
+    if (btn) { btn.disabled = true; btn.textContent = 'İndiriliyor…'; }
+    const h = await U.addListener('progress', e => { if ($('#updGo')) $('#updGo').textContent = `İndiriliyor %${e.pct}`; });
+    try { await U.downloadAndInstall(); } finally { try { h.remove(); } catch (e) {} }
+    if ($('#updGo')) { $('#updGo').disabled = false; $('#updGo').textContent = 'İndir ve güncelle'; }
+  } catch (e) {
+    if ($('#updGo')) { $('#updGo').disabled = false; $('#updGo').textContent = 'İndir ve güncelle'; }
+    fallback('İndirilemedi' + (e && e.message ? ': ' + e.message : '') + '. İnternetini kontrol et ya da tarayıcıyla indir.');
+  }
+}
+async function checkUpdate() {
+  const out = $('#updOut'); if (!out) return; out.innerHTML = '<span class="mute">Kontrol ediliyor…</span>';
+  try {
+    const ac = new AbortController(), to = setTimeout(() => ac.abort(), 10000);
+    const r = await fetch('https://api.github.com/repos/Suleymanugur1/Butce-takibi-/releases/latest', { signal: ac.signal, headers: { Accept: 'application/vnd.github+json' } }); clearTimeout(to);
+    if (!r.ok) throw new Error('http'); const j = await r.json(); const tag = j && typeof j.tag_name === 'string' && /^v?\d+\.\d+$/.test(j.tag_name) ? j.tag_name.replace(/^v/, '') : null; if (!tag) throw new Error('tag');
+    if (!$('#updOut')) return;
+    $('#updOut').innerHTML = !VER ? `En son sürüm: <b>${esc(tag)}</b> <button class="btn sm" id="updGo">İndir</button>`
+      : newer(tag, VER) ? `<b>Yeni sürüm var: ${esc(tag)}</b> (sende ${esc(VER)})<button class="btn" id="updGo" style="margin-top:8px">İndir ve güncelle</button><div class="mute" style="margin-top:4px">Android'in açtığı ekranda “Güncelle”ye bas; verilerin silinmez.</div>`
+      : `<span class="grn">Son sürümü kullanıyorsun (${esc(VER)}).</span>`;
+    if ($('#updGo')) $('#updGo').onclick = installUpdate;
+  } catch (e) { if ($('#updOut')) $('#updOut').innerHTML = '<span class="red">Kontrol edilemedi; internet bağlantını kontrol et.</span>'; }
+}
+(async () => { try { const A = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App; if (A && A.getInfo && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) { VER = (await A.getInfo()).version || ''; if (TAB === 'diger' && $('#sheet').hidden) go('diger'); } } catch (e) {} })();
 const DARKQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-function applyTheme() { const d = S.theme === 'dark' || (S.theme !== 'light' && DARKQ && DARKQ.matches); document.body.classList.toggle('dark', !!d); const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = d ? '#0b1220' : '#0f1b2d'; }
+function applyTheme() { const d = S.theme === 'dark' || (S.theme !== 'light' && DARKQ && DARKQ.matches); document.body.classList.toggle('dark', !!d); document.documentElement.classList.toggle('dark', !!d); const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = d ? '#0b1220' : '#0f1b2d'; }
 applyTheme();
 if (DARKQ) { const f = () => applyTheme(); DARKQ.addEventListener ? DARKQ.addEventListener('change', f) : DARKQ.addListener && DARKQ.addListener(f); }
 // Grafiklerde dokununca değer
