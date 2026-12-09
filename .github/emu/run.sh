@@ -150,6 +150,17 @@ fi
 IN=$(js "const r=[]; for (const o of [{style:'currency',currency:'TRY',maximumFractionDigits:0},{style:'currency',currency:'TRY',minimumFractionDigits:0,maximumFractionDigits:0},{style:'currency',currency:'TRY',maximumFractionDigits:2}]) { try { r.push(new Intl.NumberFormat('tr-TR',o).format(1234.5)); } catch (e) { r.push('HATA ' + e.message); } } return r.join(' | ') + ' | UA ' + navigator.userAgent.match(/Chrome\\/[0-9.]+/)")
 [[ "$IN" == *HATA* ]] && res FAIL "1e-intl-fmtTL0" "fmtTL0 seçenekleri (max0 | min0+max0 | max2): $IN" || res PASS "1e-intl-fmtTL0" "$IN"
 
+# ---------------------------------------------------------------- 14. uygulama içinden indir ve güncelle
+log "== T14 uygulama içi güncelleme"
+launch >/dev/null
+C14a=$(js 'return (await Capacitor.Plugins.Updater.canInstall()).ok')
+adb shell appops set $PKG REQUEST_INSTALL_PACKAGES allow >/dev/null 2>&1
+C14b=$(js 'return (await Capacitor.Plugins.Updater.canInstall()).ok')
+R14=$(js 'try { await Capacitor.Plugins.Updater.downloadAndInstall(); return "ok" } catch (e) { return "ERR " + e.message }')
+sleep 5; F14=$(focus); shot 40_kurulum_ekrani
+if [ "$R14" = ok ] && echo "$F14" | grep -qi "packageinstaller"; then res PASS "14-uygulama-ici-guncelleme" "izin önce=$C14a sonra=$C14b; indirildi, kurulum ekranı açıldı ($F14)"; else res FAIL "14-uygulama-ici-guncelleme" "izin önce=$C14a sonra=$C14b sonuç=$R14 odak=$F14"; fi
+adb shell input keyevent KEYCODE_BACK; sleep 1
+
 # ---------------------------------------------------------------- 2. gezinme + harcama girme (adb input)
 log "== T2 harcama"
 tabtap ekle
@@ -514,17 +525,6 @@ if [ -n "$XY" ]; then adb shell input tap $XY; sleep 3; shot 31_onay; OK=$(uifin
 fwd >/dev/null; shot 32_geri_yuklendi
 A13=$(txn); K13=$(js 'return S.cards.length'); G13=$(js "return S.tx.some(t=>t.id==='geriyukle1')"); TO13=$(js 'return document.querySelector("#toast").innerText')
 if [ "$Z13" = 0 ] && [ "$A13" = "$N13" ] && [ "$K13" = "$C13" ] && [ "$G13" = true ]; then res PASS "13-yedekten-geri-yukleme" "temiz kurulum tx=0 -> dosya seçiciden geri yükleme tx=$A13 kart=$K13; toast='$TO13'"; else res FAIL "13-yedekten-geri-yukleme" "önce=$N13/$C13 temiz=$Z13 sonra=$A13/$K13 iz=$G13 dosya=$XY toast='$TO13' odak=$(focus)"; fi
-
-# ---------------------------------------------------------------- 14. uygulama içinden indir ve güncelle
-log "== T14 uygulama içi güncelleme"
-launch >/dev/null
-C14a=$(js 'return (await Capacitor.Plugins.Updater.canInstall()).ok')
-adb shell appops set $PKG REQUEST_INSTALL_PACKAGES allow >/dev/null 2>&1
-C14b=$(js 'return (await Capacitor.Plugins.Updater.canInstall()).ok')
-R14=$(js 'try { await Capacitor.Plugins.Updater.downloadAndInstall(); return "ok" } catch (e) { return "ERR " + e.message }')
-sleep 5; F14=$(focus); shot 40_kurulum_ekrani
-if [ "$R14" = ok ] && echo "$F14" | grep -qi "packageinstaller"; then res PASS "14-uygulama-ici-guncelleme" "izin önce=$C14a sonra=$C14b; indirildi, kurulum ekranı açıldı ($F14)"; else res FAIL "14-uygulama-ici-guncelleme" "izin önce=$C14a sonra=$C14b sonuç=$R14 odak=$F14"; fi
-adb shell input keyevent KEYCODE_BACK; sleep 1
 
 # ---------------------------------------------------------------- günlük taraması
 sleep 2; kill $LOGPID 2>/dev/null
