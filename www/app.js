@@ -57,7 +57,7 @@ const ASSETS = {
   USD: { ad: 'Dolar', birim: '$' },
   EUR: { ad: 'Euro', birim: '€' },
   TL: { ad: 'Nakit TL', birim: '₺' },
-  // Kripto (piyasa değeri en büyük, stablecoin hariç) — fiyat: BtcTurk (TL), yedek Binance × dolar, sonra CoinGecko
+  // Kripto (piyasa değeri en büyük, stablecoin hariç) — fiyat: Yahoo × dolar, yedek BtcTurk (TL), Binance, CoinGecko
   C_BTC: { ad: 'Bitcoin (BTC)', birim: 'BTC', g: 'kripto', cg: 'bitcoin', sy: 'BTC' },
   C_ETH: { ad: 'Ethereum (ETH)', birim: 'ETH', g: 'kripto', cg: 'ethereum', sy: 'ETH' },
   C_XRP: { ad: 'XRP', birim: 'XRP', g: 'kripto', cg: 'ripple', sy: 'XRP' },
@@ -1409,9 +1409,9 @@ function cardSheet(id, done) {
 
 /* ---------- BİRİKİM ---------- */
 async function fetchPrices(manual) {
-  const get = async (url, ms) => {
+  const get = async (url, ms, hd) => {
     const ac = typeof AbortController !== 'undefined' ? new AbortController() : null; if (ac) setTimeout(() => ac.abort(), ms || 10000);
-    const res = await fetch(url, { cache: 'no-store', signal: ac ? ac.signal : undefined });
+    const res = await fetch(url, { cache: 'no-store', signal: ac ? ac.signal : undefined, headers: hd || undefined });
     if (!res.ok) throw new Error(res.status);
     return res.json();
   };
@@ -1425,38 +1425,52 @@ async function fetchPrices(manual) {
     if (!n) throw new Error('boş');
     at = String(j.Update_Date || '').slice(0, 40);
   } catch (e) { fail.push('altın/döviz'); }
-  // 2) kripto: önce BtcTurk (doğrudan TL), eksik kalan için Binance (USDT × dolar kuru), sonra CoinGecko
+  // 2) kripto: önce Yahoo (ETF ile aynı kaynak, dolar × dolar kuru), eksik kalırsa BtcTurk (TL), Binance, CoinGecko
+  const HD = { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36' };
+  const yahoo = (sym, ms) => get(YF_URL + encodeURIComponent(sym) + '?range=5d&interval=1d', ms || 12000).then(j => {
+    const r = j && j.chart && j.chart.result && j.chart.result[0], m = r && r.meta, p = m && okv(m.regularMarketPrice);
+    const cl = ((((r && r.indicators) || {}).quote || [])[0] || {}).close || [], cs = cl.map(okv).filter(Boolean), pc = cs.length >= 2 ? cs[cs.length - 2] : m && okv(m.previousClose);
+    return p ? { p, ch: pc ? Math.round((p / pc - 1) * 10000) / 100 : 0 } : null;
+  });
   if (S.opt && S.opt.kripto) {
-    const ks = Object.keys(ASSETS).filter(k => ASSETS[k].g === 'kripto'), done = {};
+    const ks = Object.keys(ASSETS).filter(k => ASSETS[k].g === 'kripto'), done = {}, why = [];
     const put = (k, v, ch) => { items[k] = { buy: v, sell: v, ch: Number.isFinite(+ch) ? Math.round(+ch * 100) / 100 : 0, pct: 1 }; done[k] = 1; };
     const left = () => ks.filter(k => !done[k]);
-    try {
-      const j = await get(BT_URL), arr = j && Array.isArray(j.data) ? j.data : [];
-      for (const k of ks) { const x = arr.find(r => r && r.pair === ASSETS[k].sy + 'TRY'), v = x && okv(x.last); if (v) put(k, v, x.dailyPercent); }
-    } catch (e) { /* sıradaki kaynağa geç */ }
     const usd = items.USD && items.USD.buy;
-    if (left().length && usd) {
-      try {
-        const j = await get(BN_URL + encodeURIComponent(JSON.stringify(left().map(k => ASSETS[k].sy + 'USDT'))));
-        for (const k of left()) { const x = Array.isArray(j) && j.find(r => r && r.symbol === ASSETS[k].sy + 'USDT'), p = x && okv(x.lastPrice); if (p) put(k, Math.round(p * usd * 1e6) / 1e6, x.priceChangePercent); }
-      } catch (e) { /* sıradaki kaynağa geç */ }
+    if (usd) {
+      let err = '';
+      await Promise.all(ks.map(k => yahoo(ASSETS[k].sy + '-USD').then(x => { if (x) put(k, Math.round(x.p * usd * 1e6) / 1e6, x.ch); }).catch(e => { err = e && e.message || 'hata'; })));
+      if (left().length) why.push('Yahoo ' + (err || 'boş'));
     }
     if (left().length) {
       try {
-        const j = await get(CG_URL + left().map(k => ASSETS[k].cg).join(','));
-        for (const k of left()) { const x = j && j[ASSETS[k].cg], v = x && okv(x.try); if (v) put(k, v, x.try_24h_change); }
-      } catch (e) { /* hepsi denendi */ }
+        const j = await get(BT_URL, 10000, HD), arr = j && Array.isArray(j.data) ? j.data : [];
+        for (const k of left()) { const x = arr.find(r => r && r.pair === ASSETS[k].sy + 'TRY'), v = x && okv(x.last); if (v) put(k, v, x.dailyPercent); }
+        if (left().length) why.push('BtcTurk boş');
+      } catch (e) { why.push('BtcTurk ' + (e && e.message || 'hata')); }
     }
-    if (left().length === ks.length) fail.push('kripto');
+    if (left().length && usd) {
+      try {
+        const j = await get(BN_URL + encodeURIComponent(JSON.stringify(left().map(k => ASSETS[k].sy + 'USDT'))), 10000, HD);
+        for (const k of left()) { const x = Array.isArray(j) && j.find(r => r && r.symbol === ASSETS[k].sy + 'USDT'), p = x && okv(x.lastPrice); if (p) put(k, Math.round(p * usd * 1e6) / 1e6, x.priceChangePercent); }
+        if (left().length) why.push('Binance boş');
+      } catch (e) { why.push('Binance ' + (e && e.message || 'hata')); }
+    }
+    if (left().length) {
+      try {
+        const j = await get(CG_URL + left().map(k => ASSETS[k].cg).join(','), 10000, HD);
+        for (const k of left()) { const x = j && j[ASSETS[k].cg], v = x && okv(x.try); if (v) put(k, v, x.try_24h_change); }
+      } catch (e) { why.push('CoinGecko ' + (e && e.message || 'hata')); }
+    }
+    if (left().length === ks.length) fail.push('kripto (' + why.join(', ').slice(0, 120) + ')');
     else if (left().length) fail.push(left().map(k => ASSETS[k].birim).join(', '));
   }
   // 3) ABD ETF'leri: Yahoo Finance (dolar) × dolar kuru
   if (S.opt && S.opt.etf) {
     const usd = items.USD && items.USD.buy, ks = Object.keys(ASSETS).filter(k => ASSETS[k].g === 'etf');
-    const rs = await Promise.all(ks.map(k => get(YF_URL + ASSETS[k].y + '?range=5d&interval=1d', 12000).then(j => {
-      const m = j && j.chart && j.chart.result && j.chart.result[0] && j.chart.result[0].meta, p = m && okv(m.regularMarketPrice), cl = ((((j.chart.result[0].indicators || {}).quote || [])[0] || {}).close || []).map(okv).filter(Boolean), pc = cl.length >= 2 ? cl[cl.length - 2] : m && okv(m.previousClose);
-      if (!p || !usd) return false;
-      const v = Math.round(p * usd * 100) / 100; items[k] = { buy: v, sell: v, ch: pc ? Math.round((p / pc - 1) * 10000) / 100 : 0, pct: 1, usd: p }; return true;
+    const rs = await Promise.all(ks.map(k => yahoo(ASSETS[k].y).then(x => {
+      if (!x || !usd) return false;
+      const v = Math.round(x.p * usd * 100) / 100; items[k] = { buy: v, sell: v, ch: x.ch, pct: 1, usd: x.p }; return true;
     }).catch(() => false)));
     if (!rs.some(Boolean)) fail.push('ETF');
   }
@@ -1491,10 +1505,10 @@ function vBirikim() {
     <div class="kpi" style="grid-column:1/3"><div class="k">Net (birikim + alacak − borç)</div><div class="n">${fmtTL0(total + rTot - dTot)}</div></div>` : ''}<div class="kpi dark" style="grid-column:1/3"><div class="k">Toplam birikim (bozdurursan eline geçecek)</div><div class="n">${missing.length && !total ? '—' : fmtTL0(total)}</div>${missing.length ? '<div style="font-size:12px;color:#fcd34d;margin-top:4px">Bazı fiyatlar yok; internete bağlanınca görünür</div>' : ''}
     ${cost ? `<div style="font-size:13px;margin-top:4px;color:${valWithCost - cost >= 0 ? '#86efac' : '#fca5a5'}">${valWithCost - cost >= 0 ? '+' : ''}${fmtTL0(valWithCost - cost)} (maliyeti girilenlerde)</div>` : ''}</div></div>
   <div class="box"><div class="row"><h3 style="margin:0">Güncel fiyatlar</h3><button class="btn sm sec" id="rf">Yenile</button></div>
-    <div class="mute" style="margin:4px 0 8px">${pAt ? 'Son güncelleme: ' + esc(pAt) : 'Henüz fiyat alınmadı'} · Kaynak: Truncgil serbest piyasa${S.opt && S.opt.kripto ? ' · kripto: BtcTurk / Binance' : ''}${S.opt && S.opt.etf ? ' · ETF: Yahoo Finance' : ''}</div>
+    <div class="mute" style="margin:4px 0 8px">${pAt ? 'Son güncelleme: ' + esc(pAt) : 'Henüz fiyat alınmadı'} · Kaynak: Truncgil serbest piyasa</div>
     <table class="st"><tr><td class="mute">Varlık</td><td class="mute" style="text-align:right">Alış / Satış</td></tr>
     ${AK().filter(k => k !== 'TL').map(k => { const p = S.prices && S.prices.items[k]; return `<tr><td>${ASSETS[k].ad}</td><td>${p ? `${p.buy === p.sell ? fmtN(p.buy) : `${fmtN(p.buy)} / ${fmtN(p.sell)}`} <span class="${p.ch >= 0 ? 'grn' : 'red'}" style="font-size:12px">${p.ch >= 0 ? '▲' : '▼'}${p.pct ? '%' : ''}${fmtN(Math.abs(p.ch))}</span>` : '—'}</td></tr>`; }).join('')}</table>
-    ${S.opt && (S.opt.kripto || S.opt.etf) ? `<div class="mute" style="margin-top:6px">${S.opt.kripto ? 'Kripto: CoinGecko, TL fiyatı. ' : ''}${S.opt.etf ? 'ETF: Yahoo Finance dolar fiyatı × dolar alış kuru (borsa kapalıyken son kapanış). ' : ''}Değişim son 24 saat / önceki kapanışa göre.</div>` : ''}
+    ${S.opt && (S.opt.kripto || S.opt.etf) ? `<div class="mute" style="margin-top:6px">${S.opt.kripto ? 'Kripto: Yahoo Finance dolar fiyatı × dolar alış kuru (alınamazsa BtcTurk TL fiyatı). ' : ''}${S.opt.etf ? 'ETF: Yahoo Finance dolar fiyatı × dolar alış kuru (borsa kapalıyken son kapanış). ' : ''}Değişim son 24 saat / önceki kapanışa göre.</div>` : ''}
   </div>
   <div class="box"><h3>Varlıklarım</h3>
     ${Object.keys(groups).length ? `<table class="st">${Object.entries(groups).map(([k, g]) => `<tr><td>${ASSETS[k].ad} · ${fmtN(g.qty, 3)} ${ASSETS[k].birim}</td><td>${fmtTL0(g.val)}</td></tr>`).join('')}</table>` : '<div class="empty">Henüz varlık eklemedin.</div>'}
