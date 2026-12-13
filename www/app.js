@@ -494,7 +494,8 @@ function vEkle() {
     <button class="btn" id="saveTx">${EDIT ? 'Güncelle' : 'Kaydet'}</button>
     ${EDIT ? `<div class="grid2"><button class="btn sec" id="cancelEd">Vazgeç</button><button class="btn danger" id="delTx">Sil</button></div>` : ''}
   </div>
-  <div class="box"><h3>Son kayıtlar</h3><div class="list">${recentList(6)}</div></div>`;
+  <div class="box"><h3>Son eklediklerin</h3><div class="list">${recentList(10)}</div><button class="link" id="allTx" style="margin-top:6px">Tüm kayıtlar ›</button></div>
+  ${upcomingTx()}`;
 
   const amt = $('#amt');
   amt.oninput = () => { form.amount = amt.value; preview(); };
@@ -518,6 +519,7 @@ function vEkle() {
   $('#date').onchange = e => { if (validDate(e.target.value)) form.date = e.target.value; else { e.target.value = form.date; toast('Geçerli bir tarih seç', true); } preview(); };
   $('#note').oninput = e => form.note = e.target.value;
   $('#saveTx').onclick = saveTx;
+  if ($('#allTx')) $('#allTx').onclick = () => { MONTH = ymOf(today()); go('islemler'); };
   if (EDIT) {
     $('#cancelEd').onclick = () => { if (EDIT_FROM) { const back = EDIT_FROM; EDIT_FROM = null; resetForm(); go(back); return; } resetForm(); vEkle(); };
     $('#delTx').onclick = () => { const lt = S.tx.find(t => t.id === EDIT); if (lt && lt.loan) { toast('Kredi taksiti silinemez; tutarını düzeltebilir ya da krediyi Krediler sekmesinden düzenleyebilirsin', true); return; } if (confirmDel()) { const snapTx = S.tx.find(t => t.id === EDIT), snapAs = S.assets.filter(a => a.txId === EDIT); S.assets = S.assets.filter(a => a.txId !== EDIT); S.tx = S.tx.filter(t => t.id !== EDIT); save(); toast('Silindi', false, () => { S.tx.push(snapTx); S.assets.push(...snapAs); save(); go(TAB); }); if (EDIT_FROM) { const back = EDIT_FROM; EDIT_FROM = null; resetForm(); go(back); return; } resetForm(); vEkle(); } };
@@ -682,7 +684,7 @@ function txIcon(t) {
 function txLine(t) {
   const k = card(t.pay), ac = acct(t.pay);
   const where = k ? esc(k.name) + (t.inst > 1 ? ` · ${t.inst} taksit` : '') : ac ? esc(ac.name) : t.kind === 'gelir' ? 'Gelir' : 'Nakit';
-  const sub = `${dLabel(t.date)} · ${where}${t.note ? ' · ' + esc(t.note) : ''}${t.recur ? ' · <span style="color:#1d4ed8">otomatik</span>' : t.loan ? ' · <span style="color:#1d4ed8">otomatik</span>' : ''}`;
+  const sub = `${dLabel(t.date)}${t.date > today() ? ' · <span style="color:#1d4ed8">ileri tarihli</span>' : ''} · ${where}${t.note ? ' · ' + esc(t.note) : ''}${t.recur ? ' · <span style="color:#1d4ed8">otomatik</span>' : t.loan ? ' · <span style="color:#1d4ed8">otomatik</span>' : ''}`;
   const title = t.kind === 'birikim' ? `Birikim · ${t.atype && t.atype !== 'TL' ? `${fmtN(t.qty, 3)} ${ASSETS[t.atype].birim} ${ASSETS[t.atype].ad}` : 'TL'}` : t.kind === 'odeme' ? `Kart ödemesi · ${esc(payName(t.card))}` : t.kind === 'transfer' ? 'Hesaba para yatırma' : t.cat ? esc(catName(t.cat)) : '<span class="amb">Belirsiz</span>';
   const plus = t.kind === 'gelir' || t.kind === 'transfer', neu = t.kind === 'odeme' || t.kind === 'birikim';
   const [ic, ik] = txIcon(t);
@@ -698,8 +700,22 @@ function pendingSheet() {
   });
 }
 function recentList(n) {
-  const arr = [...S.tx].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id)).slice(0, n);
+  const arr = S.tx.filter(t => !t.loan && !t.recur).sort((a, b) => addedAt(b) - addedAt(a) || b.id.localeCompare(a.id)).slice(0, n);
   return arr.length ? arr.map(txLine).join('') : '<div class="empty">Henüz kayıt yok. İlk harcamanı yukarıdan ekle.</div>';
+}
+function addedAt(t) { const v = parseInt(String(t.id).slice(0, 8), 36); return v > 1.4e12 && v < 4e12 ? v : 0; }
+function upcomingTx() {
+  const T = today(), lim = ymd(addM(ymOf(T), 1), dim(addM(ymOf(T), 1))), out = [];
+  for (const l of S.loans || []) { if (l.closed) continue; for (const x of loanSched(l)) { if (x.date > lim) break; if (x.date > T) out.push({ d: x.date, n: `${l.name} taksit ${l.paid0 + x.k + 1}/${l.paid0 + l.count}`, a: x.amt, w: payName(l.pay || 'nakit') }); } }
+  for (const r of S.recur || []) {
+    if (!r.active) continue;
+    let ym = r.last ? addM(r.last, 1) : r.start;
+    for (let i = 0; i < 3 && ym; i++, ym = addM(ym, 1)) { const d = ymd(ym, r.day); if (d > lim) break; if (d > T && !S.tx.some(t => t.recur === r.id && ymOf(t.date) === ym)) out.push({ d, n: r.name, a: r.amount, w: r.kind === 'gelir' ? 'Gelir' : payName(r.pay || 'nakit'), g: r.kind === 'gelir' }); }
+  }
+  if (!out.length) return '';
+  out.sort((a, b) => a.d.localeCompare(b.d));
+  return `<div class="box"><h3>Yaklaşan taksitler ve düzenli ödemeler</h3><div class="list">${out.slice(0, 8).map(x => `<div class="it"><div class="l"><div class="t">${esc(x.n)}</div><div class="s">${dLabel(x.d)} · ${esc(x.w)} · <span style="color:#1d4ed8">planlı, günü gelince eklenir</span></div></div><div class="v ${x.g ? 'grn' : ''}" style="opacity:.75">${x.g ? '+' : '−'}${fmtTL(x.a)}</div></div>`).join('')}</div>
+    <div class="mute" style="margin-top:6px">Bunlar henüz kayıt değil. Kredileri Krediler sekmesinden, düzenli ödemeleri Diğer → Düzenli ödemeler'den değiştirebilirsin.</div></div>`;
 }
 function bindRecent() { $$('[data-tx]').forEach(el => el.onclick = () => editTx(el.dataset.tx)); }
 function editTx(id) {
