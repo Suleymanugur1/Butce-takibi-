@@ -52,9 +52,12 @@ jobs:
         run: |
           keytool -printcert -jarfile ButceDefteri.apk | grep SHA256: | head -1 | tee sig.txt
           grep -q "56:F2:B9:7E:CE:7F:E5:EA" sig.txt
+      # Her derleme önce DENEME sürümü olarak çıkar: uygulamadaki "Güncelleme var mı?" bunu görmez.
+      # Telefonda denedikten sonra Actions › "Sürümü yayınla" ile herkese açılır.
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.${{ github.run_number }}
-          name: Bütçe Defteri 1.${{ github.run_number }}
-          make_latest: true
+          name: Bütçe Defteri 1.${{ github.run_number }} (deneme)
+          prerelease: true
+          make_latest: false
           files: ButceDefteri.apk

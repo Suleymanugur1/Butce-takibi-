@@ -82,6 +82,7 @@ const BT_URL = 'https://api.btcturk.com/api/v2/ticker';
 const BN_URL = 'https://data-api.binance.vision/api/v3/ticker/24hr?symbols=';
 const YF_URL = 'https://query1.finance.yahoo.com/v8/finance/chart/';
 
+let BROKEN = null; // kayıt okunamadıysa: ham hâli KEY-bozuk'ta saklanır
 let S = load();
 function blank() {
   return {
@@ -128,17 +129,43 @@ function normalize(d) {
   o.lock = d.lock === true;
   o.lastBackup = N(d.lastBackup, 0, 1e15, 0) || undefined;
   o.theme = ['auto', 'light', 'dark'].includes(o.theme) ? o.theme : 'auto';
-  if (o.prices) { const it = {}; for (const k of Object.keys(ASSETS)) { const p = o.prices.items[k]; if (p && +p.buy > 0 && +p.sell > 0 && +p.buy < 1e10) it[k] = { buy: +p.buy, sell: +p.sell, ch: Number.isFinite(+p.ch) ? +p.ch : 0 }; } o.prices = { at: Str(o.prices.at, ''), got: N(o.prices.got, 0, 1e15, 0), items: it }; }
+  if (o.prices) { const it = {}; for (const k of Object.keys(ASSETS)) { const p = o.prices.items[k]; if (p && +p.buy > 0 && +p.sell > 0 && +p.buy < 1e10) it[k] = { buy: +p.buy, sell: +p.sell, ch: Number.isFinite(+p.ch) ? +p.ch : 0, pct: p.pct ? 1 : undefined, t: N(p.t, 0, 1e15, 0) || undefined }; } o.prices = { at: Str(o.prices.at, ''), got: N(o.prices.got, 0, 1e15, 0), items: it }; }
   return o;
 }
 function load() {
-  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && (s.v || Array.isArray(s.tx))) return normalize(s); } catch (e) { }
+  let raw = null;
+  try { raw = localStorage.getItem(KEY); } catch (e) { }
+  if (raw) {
+    try { const s = JSON.parse(raw); if (s && typeof s === 'object' && (s.v || Array.isArray(s.tx))) return normalize(s); } catch (e) { }
+    // Okunamadı: boş veriyle üstüne yazmadan önce ham hâlini ayrı sakla; saklanamazsa hiç yazma
+    BROKEN = { at: Date.now(), size: raw.length };
+    try { localStorage.setItem(KEY + '-bozuk', raw); } catch (e) { BROKEN.nosave = true; }
+    return blank();
+  }
   const b = blank();
-  try { if (!localStorage.getItem(KEY)) localStorage.setItem(KEY, JSON.stringify(b)); } catch (e) { }
+  try { localStorage.setItem(KEY, JSON.stringify(b)); } catch (e) { }
   return b;
 }
+// Silme ve geri yüklemeden önceki hâl (tek kopya; geri dönünce yerini o anki hâl alır)
+const SNAP = KEY + '-onceki';
+function snapshot(why) { try { localStorage.setItem(SNAP, JSON.stringify({ at: Date.now(), why: String(why).slice(0, 80), d: S })); return true; } catch (e) { return false; } }
+function snapInfo() { try { const j = JSON.parse(localStorage.getItem(SNAP)); return j && j.d && typeof j.d === 'object' ? j : null; } catch (e) { return null; } }
+function setState(d) { S = normalize(d); MEMO = null; IDX = null; LP = null; EDIT = null; EDIT_FROM = null; resetForm(); runRecurring(); runLoans(); save(); }
+function restoreSnapshot() {
+  const j = snapInfo(); if (!j) { toast('Geri dönülecek kopya yok', true); return false; }
+  const cur = S;
+  try { setState(j.d); } catch (e) { S = cur; MEMO = null; IDX = null; LP = null; toast('Kopya açılamadı', true); return false; }
+  try { localStorage.setItem(SNAP, JSON.stringify({ at: Date.now(), why: 'geri dönmeden önceki hâl', d: cur })); } catch (e) { }
+  toast('Önceki hâle dönüldü'); return true;
+}
+function snapOrAsk(why) { return snapshot(why) || window.confirm('Geri alma kopyası alınamadı (depolama dolu olabilir). Yine de devam edilsin mi?'); }
 let MEMO = null, IDX = null;
-function save() { MEMO = null; IDX = null; LP = null; try { localStorage.setItem(KEY, JSON.stringify(S)); save.fail = false; } catch (e) { save.fail = true; toast('KAYDEDİLEMEDİ – telefonun depolama alanı dolu olabilir. Hemen yedek al.', true); } clearTimeout(save.n); save.n = setTimeout(() => { scheduleNotifs(); pushWidget(); }, 1500); }
+function save() { MEMO = null; IDX = null; LP = null;
+  if (BROKEN && BROKEN.nosave) { save.fail = true; toast('Eski kayıtların okunamadı ve ayrı saklanamadı; üstüne yazmamak için kaydetmiyorum. Diğer › Yedek’e bak.', true); return; }
+  const data = JSON.stringify(S);
+  try { localStorage.setItem(KEY, data); save.fail = false; } catch (e) {
+    try { localStorage.removeItem(SNAP); localStorage.setItem(KEY, data); save.fail = false; } // yer açmak için önceki hâl kopyasını sil
+    catch (e2) { save.fail = true; toast('KAYDEDİLEMEDİ – telefonun depolama alanı dolu olabilir. Hemen yedek al.', true); } } clearTimeout(save.n); save.n = setTimeout(() => { scheduleNotifs(); pushWidget(); }, 1500); }
 
 
 const cat = id => S.cats.find(c => c.id === id);
@@ -522,7 +549,7 @@ function vEkle() {
   if ($('#allTx')) $('#allTx').onclick = () => { MONTH = ymOf(today()); go('islemler'); };
   if (EDIT) {
     $('#cancelEd').onclick = () => { if (EDIT_FROM) { const back = EDIT_FROM; EDIT_FROM = null; resetForm(); go(back); return; } resetForm(); vEkle(); };
-    $('#delTx').onclick = () => { const lt = S.tx.find(t => t.id === EDIT); if (lt && lt.loan) { toast('Kredi taksiti silinemez; tutarını düzeltebilir ya da krediyi Krediler sekmesinden düzenleyebilirsin', true); return; } if (confirmDel()) { const snapTx = S.tx.find(t => t.id === EDIT), snapAs = S.assets.filter(a => a.txId === EDIT); S.assets = S.assets.filter(a => a.txId !== EDIT); S.tx = S.tx.filter(t => t.id !== EDIT); save(); toast('Silindi', false, () => { S.tx.push(snapTx); S.assets.push(...snapAs); save(); go(TAB); }); if (EDIT_FROM) { const back = EDIT_FROM; EDIT_FROM = null; resetForm(); go(back); return; } resetForm(); vEkle(); } };
+    $('#delTx').onclick = () => { const lt = S.tx.find(t => t.id === EDIT); if (lt && lt.loan) { if (loan(lt.loan) && window.confirm('Bu kayıt kredi planından otomatik işlendi; tek başına silinirse hemen yeniden oluşur.\nYanlış işlenen taksitleri silmek için krediyi düzenle: “Şimdiye kadar ödenen taksit” sayısını düzeltince fazla taksitler silinir.\n\nKrediyi düzenleme ekranı açılsın mı?')) { const lid = lt.loan; EDIT_FROM = null; resetForm(); go('krediler'); loanSheet(lid); } return; } if (confirmDel()) { const snapTx = S.tx.find(t => t.id === EDIT), snapAs = S.assets.filter(a => a.txId === EDIT); S.assets = S.assets.filter(a => a.txId !== EDIT); S.tx = S.tx.filter(t => t.id !== EDIT); save(); toast('Silindi', false, () => { S.tx.push(snapTx); S.assets.push(...snapAs); save(); go(TAB); }); if (EDIT_FROM) { const back = EDIT_FROM; EDIT_FROM = null; resetForm(); go(back); return; } resetForm(); vEkle(); } };
   }
   bindRecent();
   preview();
@@ -609,6 +636,19 @@ function saveTx() {
     else bq = r2(a);
   }
   const rec = { kind: form.kind, amount: r2(a), date: validDate(form.date) ? form.date : today(), cat: form.kind === 'birikim' ? null : (form.cat || null), pay: form.kind !== 'gider' && card(form.pay) ? 'nakit' : form.pay, inst: form.kind === 'gider' && card(form.pay) ? (form.inst || 1) : 1, note: form.note.trim() };
+  if (!EDIT && !form._dup) {
+    const dup = S.tx.find(t => t.kind === rec.kind && Math.abs(t.amount - rec.amount) < 0.005 && t.date === rec.date && t.pay === rec.pay && (rec.kind !== 'birikim' || t.atype === form.atype));
+    if (dup) {
+      openSheet(`<h2>Bu kayıt zaten var gibi</h2><div>Aynı gün aynı tutarda bir kayıt var:</div>
+        <div class="box" style="margin:8px 0"><b>${fmtTL(dup.amount)}</b> · ${dLabelY(dup.date)} · ${dup.kind === 'birikim' ? 'Birikim' : esc(catName(dup.cat))} · ${esc(payName(dup.pay))}${dup.note ? ' · ' + esc(dup.note) : ''}</div>
+        <div class="mute">Aynı harcamayı iki kez girmediysen ekleyebilirsin.</div>
+        <button class="btn" id="dpY">Yine de ekle</button><button class="btn sec" id="dpN">Vazgeç (ekleme)</button>`, box => {
+        $('#dpY', box).onclick = () => { form._dup = true; closeSheet(); saveTx(); };
+        $('#dpN', box).onclick = () => closeSheet();
+      });
+      return;
+    }
+  }
   if ((!EDIT || !(S.tx.find(t => t.id === EDIT) || {}).paidBefore) && rec.kind === 'gider' && card(rec.pay)) {
     const c = card(rec.pay), s0 = stmtFor(c, rec.date);
     if (dueDate(c, s0) < today()) {
@@ -619,14 +659,14 @@ function saveTx() {
           <button class="btn" id="pbY">Evet, ödedim</button><button class="btn sec" id="pbN">Hayır, hâlâ borcum var</button><button class="btn sec" id="pbC" style="background:none">Vazgeç (kaydetme)</button>`, box => {
           $('#pbY', box).onclick = () => { form._pb = true; closeSheet(); saveTx(); };
           $('#pbN', box).onclick = () => { form._pb = false; closeSheet(); saveTx(); };
-          $('#pbC', box).onclick = () => closeSheet();
+          $('#pbC', box).onclick = () => { delete form._dup; closeSheet(); };
         });
         return;
       }
       if (form._pb) rec.paidBefore = today();
     }
   }
-  delete form._pb;
+  delete form._pb; delete form._dup;
   if (rec.kind === 'birikim') Object.assign(rec, { atype: form.atype, qty: bq });
   if (EDIT) { const o = S.tx.find(t => t.id === EDIT); if (o.kind === 'birikim' && rec.kind !== 'birikim') S.assets = S.assets.filter(x => x.txId !== o.id); Object.assign(o, rec); if (o.faiz && (o.cat !== (faizCat() || {}).id || !acct(o.pay))) delete o.faiz; } else S.tx.push(Object.assign({ id: uid() }, rec));
   const savedId = EDIT || S.tx[S.tx.length - 1].id;
@@ -884,6 +924,7 @@ function nwCalc() {
 function recordNW() {
   try {
     const c = nwCalc(); if (c.missing || c.empty) return;
+    if (stalePrices().some(k => Date.now() - priceT(k) > 3 * 864e5)) return; // eski fiyatla yazma
     const ym = ymOf(today()), v = Math.round(c.net), h = S.nw || (S.nw = []), e = h.find(x => x.ym === ym);
     if (e) { if (e.m || Math.abs(e.v - v) < 1) return; e.v = v; } else { h.push({ ym, v, m: false }); h.sort((a, b) => a.ym.localeCompare(b.ym)); }
     save();
@@ -1160,8 +1201,21 @@ function loanSheet(id) {
       if (!(amount > 0)) { toast('Aylık taksiti gir', true); return; }
       if (!(cnt >= (id ? 0 : 1) && cnt <= 600)) { toast(id ? 'Kalan taksit sayısını gir' : 'Kalan taksit en az 1 olmalı', true); return; }
       if (!validDate(nx)) { toast('Sonraki taksit tarihini seç', true); return; }
+      // Sonraki taksit geçmişteyse bugüne kadarki taksitler gider olarak işlenecek: önce sor
+      const T = today(); let past = 0; while (past < cnt && ymd(addM(ymOf(nx), past), +nx.slice(8)) <= T) past++;
+      if (past && !window.confirm(`“Sonraki taksit tarihi” geçmişte (${dLabelY(nx)}). Kaydedersen ${past} taksit (${dLabelY(nx)}${past > 1 ? ' – ' + dLabelY(ymd(addM(ymOf(nx), past - 1), +nx.slice(8))) : ''}) gider olarak işlenecek.\n\nBu taksitleri henüz kaydetmediysen Tamam'a bas. Tarih yanlışsa İptal'e basıp ödemediğin ilk taksitin tarihini yaz.`)) return;
       if (id) {
-        const done = loanPaidCount(l);
+        let done = loanPaidCount(l);
+        // Ödenen sayısı işlenmiş taksitlerden azsa fazlası yanlış işlenmiştir: en yenilerden başlayarak sil
+        if (p0 < done) {
+          const extra = S.tx.filter(t => t.loan === id).sort((a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id))).slice(0, done - p0);
+          const ds = extra.map(t => t.date).sort();
+          if (!window.confirm(`Bu krediden ${done} taksit gider olarak işlenmiş, sen ${p0} taksit ödediğini yazdın.\nFazla olan ${extra.length} taksit kaydı (${dLabelY(ds[0])}${ds.length > 1 ? ' – ' + dLabelY(ds[ds.length - 1]) : ''}) silinsin mi?`)) return;
+          if (!snapOrAsk(`“${l.name}” kredisinin taksitleri silinmeden önce`)) return;
+          const del = new Set(extra.map(t => t.id)); S.tx = S.tx.filter(t => !del.has(t.id)); LP = null; done = loanPaidCount(l);
+          // kalan taksit notlarındaki sıra numaralarını yeni plana göre düzelt
+          S.tx.filter(t => t.loan === id).sort((a, b) => a.date.localeCompare(b.date)).forEach((t, i) => { t.note = `${name} taksit ${Math.max(0, p0 - done) + i + 1}/${tot}`; });
+        }
         // geçmişte kaydedilmiş taksitler kalır; kalan plan yeni bilgilerle baştan kurulur
         Object.assign(l, { name, amount, pay, rate, day: +nx.slice(8), paid0: Math.max(0, p0 - done), next: ymd(addM(ymOf(nx), -done), +nx.slice(8)), count: done + cnt });
       } else {
@@ -1175,8 +1229,9 @@ function loanSheet(id) {
       $('#lx2', box).onclick = () => {
         const n = S.tx.filter(t => t.loan === id).length;
         if (!window.confirm('Kredi silinsin mi?')) return;
+        if (!snapOrAsk(`“${l.name}” kredisi silinmeden önce`)) return;
         if (n && window.confirm(`İşlenmiş ${n} taksit kaydı da silinsin mi?\nTamam: sil (yanlış girilmiş kredi) · İptal: geçmiş ödemeler giderlerde kalsın`)) S.tx = S.tx.filter(t => t.loan !== id);
-        else S.tx.forEach(t => { if (t.loan === id) delete t.loan; }); S.loans = S.loans.filter(x => x.id !== id); save(); closeSheet(); go('krediler');
+        else S.tx.forEach(t => { if (t.loan === id) delete t.loan; }); S.loans = S.loans.filter(x => x.id !== id); save(); closeSheet(); go('krediler'); toast('Kredi silindi', false, () => { if (restoreSnapshot()) go('krediler'); });
       };
     }
   });
@@ -1230,13 +1285,14 @@ function acctSheet(id) {
     };
     if (id) $('#hx', box).onclick = () => {
       if (!window.confirm('Hesap silinsin mi? Bu hesaptan yapılan harcama ve ödemeler geçmişte kalır, nakitten yapılmış sayılır; hesaba para yatırma kayıtları silinir.')) return;
+      if (!snapOrAsk(`“${a.name}” hesabı silinmeden önce`)) return;
       S.tx = S.tx.filter(t => !(t.pay === id && t.kind === 'transfer'));
       S.tx.forEach(t => { if (t.pay === id) t.pay = 'nakit'; });
       (S.loans || []).forEach(l => { if (l.pay === id) l.pay = 'nakit'; });
       S.recur.forEach(r => { if (r.pay === id) r.pay = 'nakit'; });
       S.tx = S.tx.filter(t => t.pay !== id); S.accts = S.accts.filter(x => x.id !== id);
       if (form.pay === id) form.pay = 'nakit';
-      save(); closeSheet(); vKartlar();
+      save(); closeSheet(); vKartlar(); toast('Hesap silindi', false, () => { if (restoreSnapshot()) go('kartlar'); });
     };
   });
 }
@@ -1432,9 +1488,10 @@ function cardSheet(id, done) {
     if (id) $('#cx', box).onclick = () => {
       const n = S.tx.filter(t => t.pay === id).length;
       if (!window.confirm(n ? `Bu kartta ${n} harcama var. Kart silinirse harcamaları da silinir (yaptığın kart ödemeleri nakit akışında kalır). Emin misin?` : 'Kart silinsin mi?')) return;
+      if (!snapOrAsk(`“${c.name}” kartı silinmeden önce`)) return;
       S.tx = S.tx.filter(t => t.pay !== id); S.recur.forEach(r => { if (r.pay === id) r.pay = 'nakit'; }); S.cards = S.cards.filter(x => x.id !== id);
       if (form.pay === id) form.pay = 'nakit';
-      save(); closeSheet(); toast('Kart silindi'); done && done();
+      save(); closeSheet(); done && done(); toast('Kart silindi', false, () => { if (restoreSnapshot()) go('kartlar'); });
     };
   });
 }
@@ -1453,7 +1510,7 @@ async function fetchPrices(manual) {
   // 1) altın ve döviz: Truncgil
   try {
     const j = await get(PRICE_URL); let n = 0;
-    for (const k of Object.keys(ASSETS)) { if (ASSETS[k].g || !j[k]) continue; const b = okv(j[k].Buying), sl = okv(j[k].Selling); if (b && sl && sl >= b && sl / b < 1.2) { items[k] = { buy: b, sell: sl, ch: Number.isFinite(+j[k].Change) ? +j[k].Change : 0 }; n++; } }
+    for (const k of Object.keys(ASSETS)) { if (ASSETS[k].g || !j[k]) continue; const b = okv(j[k].Buying), sl = okv(j[k].Selling); if (b && sl && sl >= b && sl / b < 1.2) { items[k] = { buy: b, sell: sl, ch: Number.isFinite(+j[k].Change) ? +j[k].Change : 0, t: Date.now() }; n++; } }
     if (!n) throw new Error('boş');
     at = String(j.Update_Date || '').slice(0, 40);
   } catch (e) { fail.push('altın/döviz'); }
@@ -1466,7 +1523,7 @@ async function fetchPrices(manual) {
   });
   if (S.opt && S.opt.kripto) {
     const ks = Object.keys(ASSETS).filter(k => ASSETS[k].g === 'kripto'), done = {}, why = [];
-    const put = (k, v, ch) => { items[k] = { buy: v, sell: v, ch: Number.isFinite(+ch) ? Math.round(+ch * 100) / 100 : 0, pct: 1 }; done[k] = 1; };
+    const put = (k, v, ch) => { items[k] = { buy: v, sell: v, ch: Number.isFinite(+ch) ? Math.round(+ch * 100) / 100 : 0, pct: 1, t: Date.now() }; done[k] = 1; };
     const left = () => ks.filter(k => !done[k]);
     const usd = items.USD && items.USD.buy;
     if (usd) {
@@ -1502,15 +1559,20 @@ async function fetchPrices(manual) {
     const usd = items.USD && items.USD.buy, ks = Object.keys(ASSETS).filter(k => ASSETS[k].g === 'etf');
     const rs = await Promise.all(ks.map(k => yahoo(ASSETS[k].y).then(x => {
       if (!x || !usd) return false;
-      const v = Math.round(x.p * usd * 100) / 100; items[k] = { buy: v, sell: v, ch: x.ch, pct: 1, usd: x.p }; return true;
+      const v = Math.round(x.p * usd * 100) / 100; items[k] = { buy: v, sell: v, ch: x.ch, pct: 1, usd: x.p, t: Date.now() }; return true;
     }).catch(() => false)));
     if (!rs.some(Boolean)) fail.push('ETF');
   }
   const got = fail.length < 1 + (S.opt && S.opt.kripto ? 1 : 0) + (S.opt && S.opt.etf ? 1 : 0);
-  if (got) { S.prices = { at: at || new Date().toLocaleString('tr-TR').slice(0, 40), got: Date.now(), items }; save(); }
+  if (got) { S.prices = { at: at || (S.prices && S.prices.at) || '', got: Date.now(), items }; save(); }
   if (manual) toast(!fail.length ? 'Fiyatlar güncellendi' : got ? `Bazı fiyatlar alınamadı: ${fail.join(', ')}` : 'Fiyatlar alınamadı. İnternet bağlantını kontrol et.', !!fail.length);
   if (got) { recordNW(); if (TAB === 'birikim') vBirikim(); else if (TAB === 'ozet' && $('#sheet').hidden) go('ozet'); }
 }
+// Bir fiyatın alındığı an (eski kayıtlarda kalem zamanı yoksa son başarılı güncelleme)
+const priceT = k => { const p = S.prices && S.prices.items[k]; return p ? (p.t || S.prices.got || 0) : 0; };
+const PRICE_OLD = 6 * 3600e3; // 6 saatten eskiyse "eski" işareti
+function agoTxt(t) { const m = Math.round((Date.now() - t) / 60000); if (m < 60) return `${Math.max(1, m)} dk önce`; const h = Math.round(m / 60); if (h < 48) return `${h} saat önce`; return `${Math.round(h / 24)} gün önce`; }
+function stalePrices() { return [...new Set(visA().map(a => a.type))].filter(k => k !== 'TL' && S.prices && S.prices.items[k] && Date.now() - priceT(k) > PRICE_OLD); }
 function priceOf(type, side) {
   if (type === 'TL') return 1;
   const p = S.prices && S.prices.items[type];
@@ -1530,16 +1592,17 @@ function vBirikim() {
   const valWithCost = rows.filter(r => r.a.cost && !r.noPr).reduce((s, r) => s + r.val, 0);
   const groups = {};
   rows.forEach(r => { const g = groups[r.a.type] || (groups[r.a.type] = { qty: 0, val: 0 }); g.qty += r.a.qty; g.val += r.val; });
-  const pAt = S.prices ? S.prices.at : null;
+  const pAt = S.prices ? S.prices.at : null, stale = stalePrices();
   $('#view').innerHTML = `
   ${missing.length ? `<div class="hint warn" style="margin:0 0 12px">Fiyatı alınamayan: ${[...new Set(missing)].join(', ')}. Toplamlarda bunlar yok; Yenile'ye bas.</div>` : ''}
+  ${stale.length ? `<div class="hint warn" style="margin:0 0 12px">Güncel olmayan fiyat: ${stale.map(k => `${ASSETS[k].ad} (${agoTxt(priceT(k))})`).join(', ')}. Toplamlar bu eski fiyatla hesaplandı; Yenile'ye bas.</div>` : ''}
   <div class="kpis">${debts.length || recv.length ? `<div class="kpi"><div class="k">Altın/döviz borcum</div><div class="n red">${fmtTL0(dTot)}</div></div><div class="kpi"><div class="k">Alacağım</div><div class="n grn">${fmtTL0(rTot)}</div></div>
     <div class="kpi" style="grid-column:1/3"><div class="k">Net (birikim + alacak − borç)</div><div class="n">${fmtTL0(total + rTot - dTot)}</div></div>` : ''}<div class="kpi dark" style="grid-column:1/3"><div class="k">Toplam birikim (bozdurursan eline geçecek)</div><div class="n">${missing.length && !total ? '—' : fmtTL0(total)}</div>${missing.length ? '<div style="font-size:12px;color:#fcd34d;margin-top:4px">Bazı fiyatlar yok; internete bağlanınca görünür</div>' : ''}
     ${cost ? `<div style="font-size:13px;margin-top:4px;color:${valWithCost - cost >= 0 ? '#86efac' : '#fca5a5'}">${valWithCost - cost >= 0 ? '+' : ''}${fmtTL0(valWithCost - cost)} (maliyeti girilenlerde)</div>` : ''}</div></div>
   <div class="box"><div class="row"><h3 style="margin:0">Güncel fiyatlar</h3><button class="btn sm sec" id="rf">Yenile</button></div>
-    <div class="mute" style="margin:4px 0 8px">${pAt ? 'Son güncelleme: ' + esc(pAt) : 'Henüz fiyat alınmadı'} · Kaynak: Truncgil serbest piyasa</div>
+    <div class="mute" style="margin:4px 0 8px">${pAt ? 'Altın/döviz son güncelleme: ' + esc(pAt) : 'Henüz fiyat alınmadı'} · Kaynak: Truncgil serbest piyasa</div>
     <table class="st"><tr><td class="mute">Varlık</td><td class="mute" style="text-align:right">Alış / Satış</td></tr>
-    ${AK().filter(k => k !== 'TL').map(k => { const p = S.prices && S.prices.items[k]; return `<tr><td>${ASSETS[k].ad}</td><td>${p ? `${p.buy === p.sell ? fmtN(p.buy) : `${fmtN(p.buy)} / ${fmtN(p.sell)}`} <span class="${p.ch >= 0 ? 'grn' : 'red'}" style="font-size:12px">${p.ch >= 0 ? '▲' : '▼'}${p.pct ? '%' : ''}${fmtN(Math.abs(p.ch))}</span>` : '—'}</td></tr>`; }).join('')}</table>
+    ${AK().filter(k => k !== 'TL').map(k => { const p = S.prices && S.prices.items[k]; return `<tr><td>${ASSETS[k].ad}</td><td>${p ? `${p.buy === p.sell ? fmtN(p.buy) : `${fmtN(p.buy)} / ${fmtN(p.sell)}`} <span class="${p.ch >= 0 ? 'grn' : 'red'}" style="font-size:12px">${p.ch >= 0 ? '▲' : '▼'}${p.pct ? '%' : ''}${fmtN(Math.abs(p.ch))}</span>${Date.now() - priceT(k) > PRICE_OLD ? `<div class="red" style="font-size:11.5px">eski: ${agoTxt(priceT(k))}</div>` : ''}` : '—'}</td></tr>`; }).join('')}</table>
     ${S.opt && (S.opt.kripto || S.opt.etf) ? `<div class="mute" style="margin-top:6px">${S.opt.kripto ? 'Kripto: Yahoo Finance dolar fiyatı × dolar alış kuru (alınamazsa BtcTurk TL fiyatı). ' : ''}${S.opt.etf ? 'ETF: Yahoo Finance dolar fiyatı × dolar alış kuru (borsa kapalıyken son kapanış). ' : ''}Değişim son 24 saat / önceki kapanışa göre.</div>` : ''}
   </div>
   <div class="box"><h3>Varlıklarım</h3>
@@ -1802,14 +1865,26 @@ function vYedek() {
     <button class="btn" id="ex">Yedek dosyası oluştur</button></div>
   <div class="box"><h3>Excel'e aktar</h3><div class="mute">Excel'de açılan tablo (CSV): önce tüm işlemler, altında kartlar, esnek hesaplar, krediler, birikimler, kişilere borçlar, alacaklar, düzenli ödemeler ve net varlık geçmişi. Geri yüklemek için yedek dosyasını kullan.</div>
     <button class="btn sec" id="csv">Excel dosyası oluştur</button></div>
-  <div class="box"><h3>Geri yükle</h3><div class="mute">Yedek dosyasını seçince buradaki mevcut verilerin yerine geçer.</div>
+  <div class="box"><h3>Geri yükle</h3><div class="mute">Yedek dosyasını seçince buradaki mevcut verilerin yerine geçer. Yüklemeden önceki hâlin aşağıda saklanır.</div>
     <button class="btn sec" id="im">Yedek dosyası seç</button></div>
+  ${(() => { const j = snapInfo(); return j ? `<div class="box"><h3>Önceki hâle dön</h3><div class="mute">${esc(j.why)} saklanan hâl · ${new Date(j.at).toLocaleString('tr-TR').slice(0, 16)} · ${(j.d.tx || []).length} işlem. Dönersen şimdiki hâlin de burada saklanır, istersen tekrar geçebilirsin.</div>
+    <button class="btn sec" id="snapBack">Bu hâle dön</button></div>` : ''; })()}
+  ${(() => { let r = null; try { r = localStorage.getItem(KEY + '-bozuk'); } catch (e) { } return r ? `<div class="box"><h3 class="red">Okunamayan eski veri</h3><div class="mute">Uygulama bir ara kayıtlarını okuyamadı; üstüne yazmadan ayrı sakladı (${fmtN(r.length / 1024, 0)} KB). Bu dosyayı paylaşırsan kurtarmayı deneyebiliriz.</div>
+    <button class="btn sec" id="brokenShare">Okunamayan veriyi paylaş</button><button class="btn sec" id="brokenTry">Yeniden okumayı dene</button></div>` : ''; })()}
   <div class="box"><h3>Yedekte neler var</h3><table class="st">${backupRows(S).map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>
     <div class="mute" style="margin-top:6px">Yedek dosyası bunların hepsini içerir; geri yükleyince hepsi geri gelir. Excel dosyası da her bölümü ayrı tablo olarak verir.</div></div>`;
   $('#back').onclick = () => go('diger');
   $('#ex').onclick = exportData;
   $('#csv').onclick = exportCSV;
   $('#im').onclick = () => $('#importFile').click();
+  if ($('#snapBack')) $('#snapBack').onclick = () => { if (window.confirm('Saklanan önceki hâle dönülsün mü? Şimdiki hâlin de saklanır.') && restoreSnapshot()) go('yedek'); };
+  if ($('#brokenShare')) $('#brokenShare').onclick = () => { try { shareFile(`butce-okunamayan-${today()}.json`, localStorage.getItem(KEY + '-bozuk') || '', 'application/json', 'Okunamayan veri'); } catch (e) { } };
+  if ($('#brokenTry')) $('#brokenTry').onclick = () => {
+    let d = null; try { d = JSON.parse(localStorage.getItem(KEY + '-bozuk')); normalize(JSON.parse(JSON.stringify(d))); } catch (e) { d = null; }
+    if (!d || typeof d !== 'object' || !Array.isArray(d.tx)) { toast('Bu veri hâlâ okunamıyor. Paylaşıp kurtarmayı deneyebiliriz.', true); return; }
+    if (!window.confirm(`Okunabildi: ${d.tx.length} işlem. Mevcut verilerin yerine geçsin mi?`) || !snapOrAsk('okunamayan veri geri yüklenmeden önce')) return;
+    BROKEN = null; setState(d); try { localStorage.removeItem(KEY + '-bozuk'); } catch (e) { } toast('Veriler geri geldi'); go('yedek');
+  };
 }
 function backupRows(d) {
   const A = d.assets || [], cnt = dir => A.filter(a => (a.dir || 'var') === dir).length;
@@ -1870,7 +1945,8 @@ $('#importFile').onchange = async e => {
     if (!d || typeof d !== 'object' || !Array.isArray(d.tx) || !Array.isArray(d.cats) || !Array.isArray(d.cards) || !d.cats.length) throw new Error('format');
     const nd = normalize(JSON.parse(JSON.stringify(d)));
     if (!window.confirm(`Yedekte:\n${backupRows(nd).filter(r => r[1] !== 0 && r[1] !== 'yok').slice(0, 11).map(([k, v]) => `• ${k}: ${v}`).join('\n')}\n\nMevcut verilerin yerine geçsin mi?`)) return;
-    S = normalize(d); EDIT = null; resetForm(); runRecurring(); runLoans(); save(); toast('Yedek geri yüklendi'); go('diger');
+    if (!snapOrAsk('yedek geri yüklenmeden önce')) return;
+    BROKEN = null; setState(d); go('diger'); toast('Yedek geri yüklendi', false, () => { if (restoreSnapshot()) go('diger'); });
   } catch (err) { toast('Bu dosya geçerli bir yedek değil', true); }
 };
 
@@ -2112,6 +2188,7 @@ unlock();
 setTimeout(() => { if (!locked) scheduleNotifs(); }, 2500);
 setTimeout(pushWidget, 1200);
 go('ozet');
+if (BROKEN) setTimeout(() => toast(BROKEN.nosave ? 'Kayıtların okunamadı ve ayrı saklanamadı; üstüne yazmamak için kaydetmiyorum. Diğer › Yedek’e bak.' : 'Kayıtların okunamadı; eski hâli silinmeden ayrı saklandı. Diğer › Yedek’ten bakabilirsin.', true), 800);
 if (!S.prices || Date.now() - S.prices.got > 30 * 60 * 1000) fetchPrices(false); else setTimeout(recordNW, 500);
 
 // test için dışa aç
