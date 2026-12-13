@@ -519,8 +519,8 @@ function vEkle() {
   $('#note').oninput = e => form.note = e.target.value;
   $('#saveTx').onclick = saveTx;
   if (EDIT) {
-    $('#cancelEd').onclick = () => { resetForm(); vEkle(); };
-    $('#delTx').onclick = () => { const lt = S.tx.find(t => t.id === EDIT); if (lt && lt.loan) { toast('Kredi taksiti silinemez; tutarını düzeltebilir ya da krediyi Krediler sekmesinden düzenleyebilirsin', true); return; } if (confirmDel()) { const snapTx = S.tx.find(t => t.id === EDIT), snapAs = S.assets.filter(a => a.txId === EDIT); S.assets = S.assets.filter(a => a.txId !== EDIT); S.tx = S.tx.filter(t => t.id !== EDIT); save(); toast('Silindi', false, () => { S.tx.push(snapTx); S.assets.push(...snapAs); save(); go(TAB); }); resetForm(); vEkle(); } };
+    $('#cancelEd').onclick = () => { if (EDIT_FROM) { const back = EDIT_FROM; EDIT_FROM = null; resetForm(); go(back); return; } resetForm(); vEkle(); };
+    $('#delTx').onclick = () => { const lt = S.tx.find(t => t.id === EDIT); if (lt && lt.loan) { toast('Kredi taksiti silinemez; tutarını düzeltebilir ya da krediyi Krediler sekmesinden düzenleyebilirsin', true); return; } if (confirmDel()) { const snapTx = S.tx.find(t => t.id === EDIT), snapAs = S.assets.filter(a => a.txId === EDIT); S.assets = S.assets.filter(a => a.txId !== EDIT); S.tx = S.tx.filter(t => t.id !== EDIT); save(); toast('Silindi', false, () => { S.tx.push(snapTx); S.assets.push(...snapAs); save(); go(TAB); }); if (EDIT_FROM) { const back = EDIT_FROM; EDIT_FROM = null; resetForm(); go(back); return; } resetForm(); vEkle(); } };
   }
   bindRecent();
   preview();
@@ -705,7 +705,7 @@ function bindRecent() { $$('[data-tx]').forEach(el => el.onclick = () => editTx(
 function editTx(id) {
   const t = S.tx.find(x => x.id === id); if (!t) return;
   if (t.kind === 'transfer' || t.kind === 'odeme') { if (window.confirm(t.kind === 'odeme' ? 'Bu kart ödemesi kaydı silinsin mi?' : 'Bu para yatırma kaydı silinsin mi?')) { S.tx = S.tx.filter(x => x.id !== id); save(); go(TAB); } return; }
-  EDIT_FROM = TAB === 'islemler' ? 'islemler' : null;
+  EDIT_FROM = TAB === 'islemler' || TAB === 'kartlar' ? TAB : null;
   EDIT = id;
   form = { kind: t.kind, cat: t.cat, pay: t.pay, inst: t.inst || 1, date: t.date, note: t.note || '', amount: fmtN(t.amount), atype: t.atype || 'TL', qty: t.kind === 'birikim' && t.atype !== 'TL' ? fmtN(t.qty, 4) : '' };
   go('ekle');
@@ -1165,6 +1165,17 @@ function loanSheet(id) {
     }
   });
 }
+function payTxs(id) {
+  return S.tx.filter(t => t.pay === id || t.card === id).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+}
+function payTxSheet(id) {
+  const k = card(id), ac = acct(id), all = payTxs(id), arr = all.slice(0, 400);
+  let lastM = '';
+  const rows = arr.map(t => { const m = ymOf(t.date), h = m !== lastM ? `<div class="lbl">${ymLabel(m)}</div>` : ''; lastM = m; return h + txLine(t); }).join('');
+  openSheet(`<h2>${esc((k || ac || {}).name || '')} · kayıtlar (${all.length})</h2>
+    <div class="mute" style="margin-bottom:6px">Düzeltmek ya da silmek için kayda dokun.${all.length > arr.length ? ` En yeni ${arr.length} kayıt gösteriliyor; eskiler Diğer → Tüm işlemler'de.` : ''}</div>
+    <div class="list">${rows || '<div class="empty">Bu hesaba kayıt girilmemiş.</div>'}</div>`, box => $$('[data-tx]', box).forEach(el => el.onclick = () => { closeSheet(); editTx(el.dataset.tx); }));
+}
 function acctBlock() {
   const cur = ymOf(today());
   return (S.accts || []).map(a => {
@@ -1178,6 +1189,7 @@ function acctBlock() {
       <table class="st"><tr><td>${ymLabel(cur)} faizi: şu ana kadar</td><td class="${est ? 'red' : ''}">${fmtTL(est)}</td></tr>
       ${(() => { const T = today(), rest = dim(cur) - +T.slice(8), b = acctBal(a, T), proj = r2(est + (b < 0 ? -b * (a.rate || 0) / 100 / 30 * 1.3 * rest : 0)), pc = postedInterest(a, cur); return `<tr><td>${ymLabel(cur)} faizi: ay sonu tahmini</td><td class="${proj ? 'red' : ''}">${fmtTL(proj)}</td></tr>${pc ? `<tr><td>${ymLabel(cur)} faizi: kaydedilen</td><td>${fmtTL(pc.amount)}</td></tr>` : ''}`; })()}
       ${estPrev || postedPrev ? `<tr><td>${ymLabel(prev)} faizi ${postedPrev ? '(kaydedildi)' : '(tahmini)'}</td><td>${fmtTL(postedPrev ? postedPrev.amount : estPrev)}</td></tr>` : ''}</table>
+      ${(() => { const tx = payTxs(a.id); return `<div class="lbl">Son kayıtlar</div><div class="list">${tx.length ? tx.slice(0, 5).map(txLine).join('') : '<div class="empty">Bu hesaba kayıt girilmemiş.</div>'}</div>${tx.length > 5 ? `<button class="link" data-ah="${a.id}">Tüm kayıtlar (${tx.length}) ›</button>` : ''}`; })()}
       <div class="grid2" style="margin-top:10px"><button class="btn sm sec" data-dep="${a.id}">Para yatır</button><button class="btn sm sec" data-fz="${a.id}|${fzYm}">Faizi kaydet</button></div>
       <div class="mute" style="margin-top:8px">Aylık %${fmtN(a.rate)} + KKDF/BSMV ile hesaplanır. Banka ekstresindeki gerçek faizi “Faizi kaydet”le girersen tahminin yerine o sayılır.</div>
     </div>`;
@@ -1245,6 +1257,8 @@ function bindAccts() {
   $$('[data-dep]').forEach(b => b.onclick = () => depositSheet(b.dataset.dep));
   $$('[data-fz]').forEach(b => b.onclick = () => { const [id, ym] = b.dataset.fz.split('|'); interestSheet(id, ym); });
   if ($('#na2')) $('#na2').onclick = () => acctSheet(null);
+  $$('[data-ah]').forEach(b => b.onclick = () => payTxSheet(b.dataset.ah));
+  $$('#view [data-tx]').forEach(el => el.onclick = () => editTx(el.dataset.tx));
 
 }
 function vKartlar() {
@@ -1283,6 +1297,7 @@ function vKartlar() {
       ${row(o, true)}
       ${fmonths.map(ym => row(ym, false)).join('')}
       <button class="link" data-det="${c.id}" style="margin-top:6px">Süren taksitler ve ekstre ayrıntısı ›</button>
+      <button class="link" data-ch="${c.id}" style="margin-top:6px;display:block">Harcamalar ve ödemeler (${payTxs(c.id).length}) ›</button>
     </div>`;
   }).join('') + addBtns + `
   <div class="mute" style="margin-top:10px">Banka bir ayın kesim veya son ödeme tarihini kaydırdıysa ekstrenin yanındaki “Tarih ›”e dokun. Harcamalar yeni tarihe göre doğru ekstreye kendiliğinden geçer.</div>`;
@@ -1290,6 +1305,7 @@ function vKartlar() {
   $$('[data-edit]').forEach(b => b.onclick = () => cardSheet(b.dataset.edit, () => vKartlar()));
   $$('[data-st]').forEach(b => b.onclick = () => { const [id, ym, t] = b.dataset.st.split('|'); stmtSheet(id, ym); if (t) setTimeout(() => { const f = $('#sc'); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); } }, 50); });
   $$('[data-det]').forEach(b => b.onclick = () => cardDetail(b.dataset.det));
+  $$('[data-ch]').forEach(b => b.onclick = () => payTxSheet(b.dataset.ch));
   $$('[data-kfz]').forEach(b => b.onclick = () => { const [id, ym] = b.dataset.kfz.split('|'); faizSheet(card(id), ym); });
 }
 function stmtSheet(id, ym) {
