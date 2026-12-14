@@ -1651,12 +1651,45 @@ function assetSheet(id, dir0) {
 /* ---------- DİĞER ---------- */
 function vDiger() {
   $('#view').innerHTML = `<div class="box list">
-    ${[['islemler', 'Tüm işlemler', 'Aylara göre liste, düzenle, sil'], ['duzenli', 'Düzenli ödemeler', 'Kira, fatura, abonelik… her ay kendiliğinden eklenir'], ['kategoriler', 'Kategoriler ve limitler', 'Aylık bütçe limiti koy, aşınca uyarı al'], ['neolur', 'Ne olur? hesapla', 'Harcamayı kısarsam, gelirim artarsa, tüm borçlarımı ne zaman kapatırım'], ['yedek', 'Yedekle / Excel / geri yükle', 'Telefon değişirse verin kaybolmasın'], ['ayarlar', 'Ayarlar', 'Yazı boyutu, parmak izi kilidi, son ödeme hatırlatmaları']]
+    ${[['islemler', 'Tüm işlemler', 'Aylara göre liste, düzenle, sil'], ['duzenli', 'Düzenli ödemeler', 'Kira, fatura, abonelik… her ay kendiliğinden eklenir'], ['kategoriler', 'Kategoriler ve limitler', 'Aylık bütçe limiti koy, aşınca uyarı al'], ['neolur', 'Ne olur? hesapla', 'Harcamayı kısarsam, gelirim artarsa, tüm borçlarımı ne zaman kapatırım'], ['yedek', 'Yedekle / Excel / geri yükle', 'Telefon değişirse verin kaybolmasın'], ['ayarlar', 'Ayarlar', 'Yazı boyutu, parmak izi kilidi, son ödeme hatırlatmaları'], ['yenilikler', 'Yenilikler', 'Son güncellemelerde neler değişti']]
       .map(([k, t, s]) => `<div class="it" data-go="${k}"><div class="l"><div class="t">${t}</div><div class="s">${s}</div></div><div class="mute">›</div></div>`).join('')}
   </div><div class="mute" style="text-align:center">Bütçe Defteri${VER ? ' · sürüm ' + esc(VER) : ''} · veriler yalnız bu telefonda tutulur</div>
   <div class="box" style="margin-top:12px"><div class="row"><b>Güncelleme</b><button class="btn sm sec" id="updChk">Güncelleme var mı?</button></div><div id="updOut" style="margin-top:8px"></div></div>`;
   $('#updChk').onclick = checkUpdate;
-  $$('[data-go]').forEach(el => el.onclick = () => go(el.dataset.go));
+  $$('[data-go]').forEach(el => el.onclick = () => el.dataset.go === 'yenilikler' ? showNews() : go(el.dataset.go));
+}
+/* ---------- Yenilikler ---------- */
+// Yeni sürümde bir madde eklemek için listenin başına daha büyük id ile ekle.
+const NEWS = [
+  { id: 1, title: 'Aralık 2026', items: [
+    ['Yenilikler ekranı', 'Güncellemeden sonra neyin değiştiğini burada görürsün. Sonradan bakmak için: Diğer › Yenilikler.'],
+    ['Çift kayıt uyarısı', 'Aynı gün, aynı tutar ve aynı ödeme yeriyle ikinci kez kayıt girersen sorar; istersen yine de eklersin.'],
+    ['Kredide geçmiş tarih', 'Kredi eklerken veya düzenlerken ilk taksit tarihi geçmişteyse, kaç taksitin gider olarak işleneceğini söyleyip sorar. Fazla işlenmiş taksitleri silmeyi teklif eder.'],
+    ['Geri al', 'Kredi, kart, hesap silince veya yedek yükleyince altta "Geri al" çıkar. Sonradan da Diğer › Yedek › Önceki hâle dön ile geri dönebilirsin.'],
+    ['Bozuk kayıt koruması', 'Kayıtlar bir sebeple okunamazsa üstüne yazılmaz, ayrı saklanır. Diğer › Yedek’ten paylaşabilir veya tekrar deneyebilirsin.'],
+    ['Eski fiyat işareti', 'Birikimde altın, döviz veya fon fiyatı uzun süre güncellenemezse yanında ne kadar eski olduğu yazar.']
+  ] }
+];
+const NEWS_KEY = KEY + '-yenilik';
+function newsSeen() { try { return +localStorage.getItem(NEWS_KEY) || 0; } catch (e) { return 0; } }
+function newsMark() { try { localStorage.setItem(NEWS_KEY, String(NEWS[0].id)); } catch (e) { } }
+function showNews() {
+  openSheet(`<h2>Yenilikler</h2>${VER ? `<div class="mute">Sürüm ${esc(VER)}</div>` : ''}
+    ${NEWS.map(n => `<div class="mute" style="margin-top:10px">${esc(n.title)}</div>${n.items.map(([t, d]) => `<div class="box" style="margin:8px 0"><b>${esc(t)}</b><div class="mute" style="margin-top:4px">${esc(d)}</div></div>`).join('')}`).join('')}
+    <button class="btn" id="nwOk">Tamam</button>`, box => { $('#nwOk', box).onclick = () => { newsMark(); closeSheet(); }; });
+  newsMark();
+}
+function newsOnStart() {
+  if (newsSeen() >= NEWS[0].id) return;
+  // Hiç kaydı olmayan (yeni kurulum) kişiye gösterme; sadece görüldü say.
+  if (!BROKEN && !(S.tx || []).length && !(S.cards || []).length && !(S.accts || []).length && !(S.loans || []).length) { newsMark(); return; }
+  let tries = 0;
+  const t = () => {
+    if (newsSeen() >= NEWS[0].id) return;
+    if (!locked && $('#sheet').hidden && TAB === 'ozet') return showNews();
+    if (++tries < 40) setTimeout(t, 1500);
+  };
+  setTimeout(t, BROKEN ? 4000 : 1500);
 }
 /* ---------- Ne olur? senaryo ---------- */
 /* ---------- Tüm borçlar birlikte: ödeme planı simülasyonu ---------- */
@@ -2190,6 +2223,7 @@ setTimeout(pushWidget, 1200);
 go('ozet');
 if (BROKEN) setTimeout(() => toast(BROKEN.nosave ? 'Kayıtların okunamadı ve ayrı saklanamadı; üstüne yazmamak için kaydetmiyorum. Diğer › Yedek’e bak.' : 'Kayıtların okunamadı; eski hâli silinmeden ayrı saklandı. Diğer › Yedek’ten bakabilirsin.', true), 800);
 if (!S.prices || Date.now() - S.prices.got > 30 * 60 * 1000) fetchPrices(false); else setTimeout(recordNW, 500);
+newsOnStart();
 
 // test için dışa aç
 if (!NATIVE()) window.__B = { widgetSnap, S: () => S, today, stmtFor, cutDate, dueDate, cardItems, monthCalc, debtCalc, setPer, save, runRecurring };
