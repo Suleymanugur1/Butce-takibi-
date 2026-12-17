@@ -89,7 +89,7 @@ table.st td:last-child{white-space:nowrap}
 #monthnav button{width:40px;height:40px}
 .link{padding:10px 0}
 #toast.top{top:calc(env(safe-area-inset-top) + 12px);bottom:auto}
-#toast .undo{margin-left:12px;background:#fff;color:#0f1b2d;border:0;border-radius:8px;padding:6px 10px;font-weight:700}
+#toast .undo{white-space:nowrap;flex:none;margin-left:12px;background:#fff;color:#0f1b2d;border:0;border-radius:8px;padding:6px 10px;font-weight:700}
 #toast{display:flex;align-items:center;justify-content:space-between}
 #toast[hidden]{display:none!important}
 /* taşma ve okunabilirlik */

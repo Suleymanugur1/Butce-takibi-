@@ -117,7 +117,9 @@ function normalize(d) {
   o.loans = o.loans.filter(okId).map(l => Object.assign({}, l, { name: Str(l.name, 'Kredi'), amount: N(l.amount, 0.01, 1e12, 0), count: Math.round(N(l.count, 0, 600, 0)), paid0: Math.round(N(l.paid0, 0, 600, 0)), day: N(l.day, 1, 31, 1), rate: N(l.rate, 0, 20, 0), pay: o.accts.some(a => a.id === l.pay) ? l.pay : 'nakit' })).filter(l => l.amount > 0);
   o.recur = o.recur.filter(okId).map(r => Object.assign({}, r, { name: Str(r.name, 'Düzenli'), kind: r.kind === 'gelir' ? 'gelir' : 'gider', day: N(r.day, 1, 31, 1), amount: N(r.amount, 0.01, 1e12, 0), cat: o.cats.some(c => c.id === r.cat) ? r.cat : null, pay: pays.has(r.pay) ? r.pay : 'nakit', start: /^\d{4}-\d\d$/.test(r.start) ? r.start : ymOf(today()), last: /^\d{4}-\d\d$/.test(r.last) ? r.last : null, active: r.active !== false })).filter(r => r.amount > 0);
   const KINDS = ['gider', 'gelir', 'birikim', 'odeme', 'transfer'];
-  o.tx = o.tx.filter(t => okId(t) && KINDS.includes(t.kind) && +t.amount < 1e12).map(t => Object.assign({}, t, { note: Str(t.note, ''), cat: o.cats.some(c => c.id === t.cat) ? t.cat : null, inst: Math.round(N(t.inst, 1, 120, 1)), atype: t.kind === 'birikim' ? (ASSETS[t.atype] ? t.atype : 'TL') : undefined, qty: t.kind === 'birikim' ? N(t.qty, 0, 1e12, 0) : undefined, stmt: /^\d{4}-\d\d$/.test(t.stmt) ? t.stmt : undefined, card: ID.test(String(t.card)) ? t.card : undefined, recur: ID.test(String(t.recur)) ? t.recur : undefined, loan: ID.test(String(t.loan)) ? t.loan : undefined, faiz: /^\d{4}-\d\d$/.test(t.faiz) ? t.faiz : undefined, cfz: /^\d{4}-\d\d$/.test(t.cfz) ? t.cfz : undefined, paidBefore: validDate(t.paidBefore) ? t.paidBefore : undefined, pay: pays.has(t.pay) ? t.pay : 'nakit' })).filter(t => !(t.kind === 'odeme' && !t.stmt));
+  o.tx = o.tx.filter(t => okId(t) && KINDS.includes(t.kind) && +t.amount < 1e12).map(t => Object.assign({}, t, { note: Str(t.note, ''), cat: o.cats.some(c => c.id === t.cat) ? t.cat : null, inst: Math.round(N(t.inst, 1, 120, 1)), atype: t.kind === 'birikim' ? (ASSETS[t.atype] ? t.atype : 'TL') : undefined, qty: t.kind === 'birikim' ? N(t.qty, 0, 1e12, 0) : undefined, stmt: /^\d{4}-\d\d$/.test(t.stmt) ? t.stmt : undefined, card: ID.test(String(t.card)) ? t.card : undefined, recur: ID.test(String(t.recur)) ? t.recur : undefined, loan: ID.test(String(t.loan)) ? t.loan : undefined, from: t.kind === 'transfer' && pays.has(t.from) && t.from !== 'nakit' ? t.from : undefined, av: ID.test(String(t.av)) ? t.av : undefined, es: ID.test(String(t.es)) ? t.es : undefined, faiz: /^\d{4}-\d\d$/.test(t.faiz) ? t.faiz : undefined, cfz: /^\d{4}-\d\d$/.test(t.cfz) ? t.cfz : undefined, paidBefore: validDate(t.paidBefore) ? t.paidBefore : undefined, pay: pays.has(t.pay) ? t.pay : 'nakit' })).filter(t => !(t.kind === 'odeme' && !t.stmt) && !(t.kind === 'transfer' && (t.from || 'nakit') === t.pay));
+  o.nk = d.nk && typeof d.nk === 'object' && Number.isFinite(+d.nk.bal) && Number.isFinite(+d.nk.flow) ? { bal: r2(+d.nk.bal), flow: r2(+d.nk.flow) } : null;
+  o.lastSync = N(d.lastSync, 0, 1e15, 0) || undefined;
   o.assets = o.assets.filter(okId).map(a => Object.assign({}, a, { qty: N(a.qty, 0, 1e12, 0), cost: N(a.cost, 0, 1e12, 0), date: validDate(a.date) ? a.date : '', dir: ['var', 'borc', 'alacak'].includes(a.dir) ? a.dir : 'var', kisi: Str(a.kisi, ''), note: Str(a.note, ''), txId: ID.test(String(a.txId)) ? a.txId : undefined })).filter(a => a.qty > 0);
   o.zoom = [1, 1.12, 1.25].includes(+o.zoom) ? +o.zoom : 1;
   const op = d.opt && typeof d.opt === 'object' ? d.opt : {};
@@ -125,7 +127,7 @@ function normalize(d) {
   // net varlık geçmişi: ay başına bir değer (elle girilen m: true)
   const nwm = {}; (Array.isArray(d.nw) ? d.nw : []).forEach(x => { if (x && /^\d{4}-\d\d$/.test(x.ym) && x.ym >= '1950-01' && x.ym <= '2099-12' && Number.isFinite(+x.v) && Math.abs(+x.v) < 1e13) nwm[x.ym] = { ym: x.ym, v: Math.round(+x.v), m: x.m === true }; });
   o.nw = Object.values(nwm).sort((a, b) => a.ym.localeCompare(b.ym));
-  o.notif = d.notif && typeof d.notif === 'object' ? { on: d.notif.on !== false, days: [1, 2, 3, 5, 7].includes(+d.notif.days) ? +d.notif.days : 3 } : undefined;
+  o.notif = d.notif && typeof d.notif === 'object' ? { on: d.notif.on !== false, days: [1, 2, 3, 5, 7].includes(+d.notif.days) ? +d.notif.days : 3, sync: d.notif.sync !== false } : undefined;
   o.lock = d.lock === true;
   o.lastBackup = N(d.lastBackup, 0, 1e15, 0) || undefined;
   o.theme = ['auto', 'light', 'dark'].includes(o.theme) ? o.theme : 'auto';
@@ -181,7 +183,8 @@ const payName = id => id === 'nakit' ? 'Nakit' : (card(id) || acct(id) || {}).na
 function acctBal(a, date, skipFaiz) {
   let b = a.open || 0;
   for (const t of S.tx) {
-    if (t.pay !== a.id || t.date > date || t.date < (a.openDate || '0000')) continue;
+    if ((t.pay !== a.id && t.from !== a.id) || t.date > date || t.date < (a.openDate || '0000')) continue;
+    if (t.from === a.id) { b -= t.amount; continue; }
     if (skipFaiz && t.faiz === skipFaiz) continue;
     b += (t.kind === 'gider' || t.kind === 'odeme' || t.kind === 'birikim') ? -t.amount : t.amount;
   }
@@ -315,8 +318,7 @@ function cardItems() {
   if (MEMO) return MEMO;
   const out = [];
   for (const t of S.tx) {
-    if (t.kind !== 'gider' || !card(t.pay)) continue;
-    const c = card(t.pay); if (!c) continue;
+    const c = t.kind === 'gider' ? card(t.pay) : t.kind === 'transfer' && t.from ? card(t.from) : null; if (!c) continue;
     const n = Math.max(1, t.inst || 1), s0 = stmtFor(c, t.date);
     const cents = Math.round(t.amount * 100), pc = Math.floor(cents / n), per = pc / 100, first = (cents - pc * (n - 1)) / 100;
     for (let i = 0; i < n; i++) { const st = addM(s0, i); out.push({ tx: t, c, stmt: st, due: ymOf(dueDate(c, st)), i: i + 1, n, amt: i === 0 ? first : per, pre: !!(t.paidBefore && dueDate(c, st) < t.paidBefore) }); }
@@ -389,7 +391,7 @@ function monthCalc(M) {
   const kartTaksit = kartIt.filter(x => x.n > 1 && !x.pre).reduce((a, x) => a + x.amt, 0);
   const byCat = {};
   nakitTx.forEach(t => byCat[t.cat || ''] = (byCat[t.cat || ''] || 0) + t.amount);
-  kartIt.forEach(x => byCat[x.tx.cat || ''] = (byCat[x.tx.cat || ''] || 0) + x.amt);
+  kartIt.filter(x => x.tx.kind === 'gider').forEach(x => byCat[x.tx.cat || ''] = (byCat[x.tx.cat || ''] || 0) + x.amt);
   const fc = S.cats.find(x => x.sys === 'faiz') || S.cats.find(x => x.name === 'Faiz' && x.kind === 'gider');
   const faiz = fc ? S.tx.filter(t => t.kind === 'gider' && t.cat === fc.id && ymOf(t.date) === M).reduce((a, t) => a + t.amount, 0) : 0;
   // Nakit akışı: kart ödemesi yapıldığı ay cepten çıkar. Henüz ödenmemiş (son ödemesi bu ay ya da geçmiş) ekstreler ayrıca "bekleyen".
@@ -421,8 +423,11 @@ function monthCalc(M) {
     bkFaiz += acctInterest(a, M) + (bal < 0 ? -bal * (a.rate || 0) / 100 / 30 * 1.3 * rest : 0);
   }
   bkKredi = r2(bkKredi); bkDuz = r2(bkDuz); upGelir = r2(upGelir); bkFaiz = r2(bkFaiz);
-  const kalan = gelir - gider - birikim;
-  return { gelir, nakit, kart, kartTaksit, odenen, bekleyen, bkKredi, bkDuz, upGelir, gider, birikim, oran: gelir > 0 ? birikim / gelir : 0, kalan, bkFaiz, kalanSonra: kalan - bekleyen - bkKredi - bkDuz + upGelir, byCat, kartIt, faiz };
+  // Karttan çekilen nakit avans: gelir değil ama ele geçen para. Borcu kart ödemesiyle çıkarken iki kez düşülmesin diye kalana girer.
+  const avans = r2(S.tx.filter(t => t.kind === 'transfer' && t.from && card(t.from) && ymOf(t.date) === M).reduce((a, t) => a + t.amount, 0));
+  const avansSonra = avans ? r2(items.filter(x => x.tx.kind === 'transfer' && ymOf(x.tx.date) === M && x.due > M).reduce((a, x) => a + x.amt, 0)) : 0;
+  const kalan = gelir + avans - gider - birikim;
+  return { avans, avansSonra, gelir, nakit, kart, kartTaksit, odenen, bekleyen, bkKredi, bkDuz, upGelir, gider, birikim, oran: gelir > 0 ? birikim / gelir : 0, kalan, bkFaiz, kalanSonra: kalan - bekleyen - bkKredi - bkDuz + upGelir, byCat, kartIt, faiz };
 }
 // Ödenmemiş tüm kart borcu
 function debtCalc() {
@@ -493,6 +498,7 @@ function vEkle() {
   $('#view').innerHTML = `
   ${backupDue() ? `<div class="hint" id="bk" style="margin:0 0 12px">Telefonun bozulursa kayıtların kaybolmasın: ${S.lastBackup ? 'son yedek ' + Math.floor((Date.now() - S.lastBackup) / 864e5) + ' gün önce' : 'henüz yedek almadın'} · <b>Şimdi yedekle ›</b></div>` : ''}
   ${EDIT ? `<div class="hint warn" style="margin:0 0 12px;display:flex;justify-content:space-between;align-items:center"><span>✎ Bu kaydı düzeltiyorsun</span><button class="link" id="edX">Vazgeç</button></div>` : ''}
+  ${EDIT ? '' : staleHint()}
   ${pending ? `<div class="hint warn" id="pend" style="margin:0 0 12px">${pending} harcama kategori bekliyor · <b>Şimdi belirle ›</b></div>` : ''}
   <div class="box">
     <div class="seg" ${EDIT && (S.tx.find(t => t.id === EDIT) || {}).loan ? 'style="display:none"' : ''}><button class="gider ${form.kind === 'gider' ? 'on' : ''}" data-k="gider">Gider</button><button class="gelir ${form.kind === 'gelir' ? 'on' : ''}" data-k="gelir">Gelir</button><button class="birikim ${form.kind === 'birikim' ? 'on' : ''}" data-k="birikim">Birikim</button></div>
@@ -530,6 +536,7 @@ function vEkle() {
   if ($('#edX')) $('#edX').onclick = () => { resetForm(); vEkle(); };
   $$('.seg button').forEach(b => b.onclick = () => { form.kind = b.dataset.k; form.cat = null; vEkle(); });
   $$('#cats .chip[data-id]').forEach(b => b.onclick = () => { form.cat = b.dataset.id || null; vEkle(); });
+  bindStale();
   if ($('#pend')) $('#pend').onclick = pendingSheet;
   if ($('#bk')) $('#bk').onclick = exportData;
   $$('#atypes .chip').forEach(b => b.onclick = () => { form.atype = b.dataset.k; vEkle(); });
@@ -712,7 +719,7 @@ const ICP = {
   tag: '<path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.8 8.8a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
   q: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>'
 };
-const ICK = [[/devreden|devir/i, 'card'], [/market|bakkal|gıda|manav|kasap/i, 'cart'], [/yemek|restoran|kafe|kahve|lokanta/i, 'food'], [/ulaşım|benzin|yakıt|akaryakıt|taksi|otopark|araba|araç|otobüs/i, 'car'], [/kira|\bev\b|aidat|mobilya/i, 'home'],
+const ICK = [[/kayıtsız/i, 'q'], [/devreden|devir/i, 'card'], [/market|bakkal|gıda|manav|kasap/i, 'cart'], [/yemek|restoran|kafe|kahve|lokanta/i, 'food'], [/ulaşım|benzin|yakıt|akaryakıt|taksi|otopark|araba|araç|otobüs/i, 'car'], [/kira|\bev\b|aidat|mobilya/i, 'home'],
   [/fatura|elektrik|doğalgaz|\bsu\b|internet|telefon/i, 'bolt'], [/abonelik|üyelik/i, 'repeat'], [/sağlık|ilaç|hastane|doktor|eczane/i, 'heart'], [/giyim|kıyafet|ayakkabı/i, 'shirt'], [/eğlence|sinema|oyun|tatil|gezi/i, 'star'],
   [/eğitim|okul|kurs|kitap/i, 'book'], [/kredi|banka/i, 'bank'], [/faiz/i, 'pct'], [/maaş/i, 'wallet'], [/gelir|prim|ikramiye/i, 'plus']];
 const svgI = k => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICP[k] || ICP.tag}</svg>`;
@@ -721,12 +728,14 @@ function txIcon(t) {
   if (t.kind === 'gider' && !t.cat) return ['bek', 'q'];
   const n = t.cat ? catName(t.cat) : ''; const m = ICK.find(([r]) => r.test(n)); return [t.kind === 'gelir' ? 'gel' : 'gid', m ? m[1] : t.kind === 'gelir' ? 'plus' : 'tag'];
 }
+const trName = t => t.from ? card(t.from) ? 'Nakit avans' : 'Hesaplar arası aktarım' : 'Hesaba para yatırma';
+const itemName = t => t.kind === 'transfer' ? 'Nakit avans' : catName(t.cat);
 function txLine(t) {
   const k = card(t.pay), ac = acct(t.pay);
-  const where = k ? esc(k.name) + (t.inst > 1 ? ` · ${t.inst} taksit` : '') : ac ? esc(ac.name) : t.kind === 'gelir' ? 'Gelir' : 'Nakit';
+  const where = t.kind === 'transfer' && t.from ? `${esc(payName(t.from))} → ${esc(payName(t.pay))}${t.inst > 1 ? ` · ${t.inst} taksit` : ''}` : k ? esc(k.name) + (t.inst > 1 ? ` · ${t.inst} taksit` : '') : ac ? esc(ac.name) : t.kind === 'gelir' ? 'Gelir' : 'Nakit';
   const sub = `${dLabel(t.date)}${t.date > today() ? ' · <span style="color:#1d4ed8">ileri tarihli</span>' : ''} · ${where}${t.note ? ' · ' + esc(t.note) : ''}${t.recur ? ' · <span style="color:#1d4ed8">otomatik</span>' : t.loan ? ' · <span style="color:#1d4ed8">otomatik</span>' : ''}`;
-  const title = t.kind === 'birikim' ? `Birikim · ${t.atype && t.atype !== 'TL' ? `${fmtN(t.qty, 3)} ${ASSETS[t.atype].birim} ${ASSETS[t.atype].ad}` : 'TL'}` : t.kind === 'odeme' ? `Kart ödemesi · ${esc(payName(t.card))}` : t.kind === 'transfer' ? 'Hesaba para yatırma' : t.cat ? esc(catName(t.cat)) : '<span class="amb">Belirsiz</span>';
-  const plus = t.kind === 'gelir' || t.kind === 'transfer', neu = t.kind === 'odeme' || t.kind === 'birikim';
+  const title = t.kind === 'birikim' ? `Birikim · ${t.atype && t.atype !== 'TL' ? `${fmtN(t.qty, 3)} ${ASSETS[t.atype].birim} ${ASSETS[t.atype].ad}` : 'TL'}` : t.kind === 'odeme' ? `Kart ödemesi · ${esc(payName(t.card))}` : t.kind === 'transfer' ? trName(t) : t.cat ? esc(catName(t.cat)) : '<span class="amb">Belirsiz</span>';
+  const plus = t.kind === 'gelir' || t.kind === 'transfer', neu = t.kind === 'odeme' || t.kind === 'birikim' || (t.kind === 'transfer' && !!t.from);
   const [ic, ik] = txIcon(t);
   return `<div class="it" data-tx="${t.id}"><div class="ico ${ic}">${svgI(ik)}</div><div class="l"><div class="t">${title}</div><div class="s">${sub}</div></div><div class="v ${plus ? 'grn' : ''}" ${neu ? 'style="color:#5b6576"' : ''}>${neu ? '' : plus ? '+' : '−'}${fmtTL(t.amount)}</div></div>`;
 }
@@ -758,9 +767,10 @@ function upcomingTx() {
     <div class="mute" style="margin-top:6px">Bunlar henüz kayıt değil. Kredileri Krediler sekmesinden, düzenli ödemeleri Diğer → Düzenli ödemeler'den değiştirebilirsin.</div></div>`;
 }
 function bindRecent() { $$('[data-tx]').forEach(el => el.onclick = () => editTx(el.dataset.tx)); }
-function editTx(id) {
+function editTx(id, force) {
   const t = S.tx.find(x => x.id === id); if (!t) return;
-  if (t.kind === 'transfer' || t.kind === 'odeme') { if (window.confirm(t.kind === 'odeme' ? 'Bu kart ödemesi kaydı silinsin mi?' : 'Bu para yatırma kaydı silinsin mi?')) { S.tx = S.tx.filter(x => x.id !== id); save(); go(TAB); } return; }
+  if (t.kind === 'transfer' || t.kind === 'odeme') { const grp = t.av ? S.tx.filter(x => x.av === t.av) : [t], del = new Set(grp.map(x => x.id)); if (window.confirm((t.kind === 'odeme' ? 'Bu kart ödemesi kaydı silinsin mi?' : t.from ? `${trName(t)} kaydı${grp.length > 1 ? ' ücretiyle birlikte' : ''} silinsin mi?` : 'Bu para yatırma kaydı silinsin mi?') + (t.es ? '\n\nBu kayıt “Durumu eşitle”den geldi; silersen bakiyeler yeniden farklı çıkar.' : ''))) { S.tx = S.tx.filter(x => !del.has(x.id)); save(); go(TAB); } return; }
+  if (!force && t.es && t.kind === 'gider' && isKayitsiz(t.cat)) { splitSheet(id); return; }
   EDIT_FROM = TAB === 'islemler' || TAB === 'kartlar' ? TAB : null;
   EDIT = id;
   form = { kind: t.kind, cat: t.cat, pay: t.pay, inst: t.inst || 1, date: t.date, note: t.note || '', amount: fmtN(t.amount), atype: t.atype || 'TL', qty: t.kind === 'birikim' && t.atype !== 'TL' ? fmtN(t.qty, 4) : '' };
@@ -1025,12 +1035,12 @@ function vOzet() {
   const mx = Math.max(1, ...load.map(l => l.t + l.p));
   const pctT = debt.total ? Math.round(debt.taksit / debt.total * 100) : 0;
   const pctM = m.kart ? Math.round(m.kartTaksit / m.kart * 100) : 0;
-  const trend = Array.from({ length: 6 }, (_, i) => { const ym = addM(M, i - 5), c = monthCalc(ym); return { ym, gelir: c.gelir, gider: c.gider, bir: c.birikim }; });
+  const trend = Array.from({ length: 6 }, (_, i) => { const ym = addM(M, i - 5), c = monthCalc(ym); return { ym, gelir: c.gelir, gider: c.gider, bir: c.birikim, kal: c.kalan }; });
   const tmx = Math.max(1, ...trend.map(t => Math.max(t.gelir, t.gider)));
   let yearFaiz = 0; for (let ym = M.slice(0, 4) + '-01'; ym <= M; ym = addM(ym, 1)) yearFaiz += monthCalc(ym).faiz;
   const kmhEst = M > ymOf(today()) ? 0 : r2((S.accts || []).reduce((a, ac) => { const p = postedInterest(ac, M); return a + (p ? Math.max(0, acctInterest(ac, M) - p.amount) : acctInterest(ac, M)); }, 0));
 
-  setTimeout(() => { if ($('#goalBtn')) $('#goalBtn').onclick = goalSheet; bindPie(); if ($('#toNeOlur')) $('#toNeOlur').onclick = () => go('neolur'); if ($('#nwe')) $('#nwe').onclick = nwSheet; $$('[data-lr]').forEach(b => b.onclick = () => { go('krediler'); loanSheet(b.dataset.lr); });
+  setTimeout(() => { if ($('#goalBtn')) $('#goalBtn').onclick = goalSheet; bindPie(); bindStale(); if ($('#toNeOlur')) $('#toNeOlur').onclick = () => go('neolur'); if ($('#nwe')) $('#nwe').onclick = nwSheet; $$('[data-lr]').forEach(b => b.onclick = () => { go('krediler'); loanSheet(b.dataset.lr); });
     $$('[data-w]').forEach(el => el.onclick = () => { const w = el.dataset.w; if (w === 'gelir' || w === 'gider') { resetForm(); form.kind = w; go('ekle'); } else go(w); }); });
   const hasCards = S.cards.length > 0, hasDebtStuff = hasCards || (S.loans || []).length > 0 || (S.accts || []).length > 0;
   const hasBir = S.tx.some(t => t.kind === 'birikim') || !!(S.goal && S.goal.amt);
@@ -1041,15 +1051,17 @@ function vOzet() {
     <div class="it" data-w="gider"><div class="l"><div class="t">2. Harcamalarını yaz</div><div class="s">Market, fatura, ilaç…</div></div><div class="mute">›</div></div>
     <div class="it" data-w="duzenli"><div class="l"><div class="t">3. Her ay tekrarlananları ekle</div><div class="s">Kira, faturalar, maaş her ay kendiliğinden yazılsın</div></div><div class="mute">›</div></div>
     <div class="it" data-w="kartlar"><div class="l"><div class="t">Kredi kartın ya da kredin varsa</div><div class="s">Kartlar ve Krediler sekmelerinden ekle (yoksa atla)</div></div><div class="mute">›</div></div></div></div>` : ''}
+  ${staleHint()}
   <div class="kpis">
     <div class="kpi"><div class="k">Gelir</div><div class="n grn">${fmtTL0(m.gelir)}</div></div>
     <div class="kpi"><div class="k">${hasCards ? 'Cepten çıkan' : 'Harcanan'}</div><div class="n red">${fmtTL0(m.gider)}</div></div>
     ${hasCards ? `<div class="kpi"><div class="k">Nakit / hesap gider</div><div class="n">${fmtTL0(m.nakit)}</div></div>
     <div class="kpi"><div class="k">Yapılan kart ödemesi</div><div class="n">${fmtTL0(m.odenen)}</div></div>` : ''}
     ${hasBir ? `<div class="kpi" style="grid-column:1/3"><div class="row"><div><div class="k">Birikime aktarılan</div><div class="n" style="color:#1d4ed8">${fmtTL0(m.birikim)}</div></div><div style="text-align:right"><div class="k">Birikim oranı</div><div class="n">%${Math.round(m.oran * 100)}</div></div></div><div class="mute" style="margin-top:4px">Gelirin yüzde kaçını biriktirdiğin</div></div>` : ''}
-    <div class="kpi dark hero"><div class="k">Bu ay elinde kalan</div><div style="font-size:11px;color:#aab6c8">gelir − ${hasCards ? 'cepten çıkan' : 'harcanan'}${hasBir ? ' − birikim' : ''}${(S.accts || []).length ? ' (nakit + esnek hesaplar birlikte)' : ''}</div><div class="n">${fmtTL0(kalan)}</div>
+    <div class="kpi dark hero"><div class="k">Bu ay elinde kalan</div><div style="font-size:11px;color:#aab6c8">gelir${m.avans ? ' + kart avansı' : ''} − ${hasCards ? 'cepten çıkan' : 'harcanan'}${hasBir ? ' − birikim' : ''}${(S.accts || []).length ? ' (nakit + esnek hesaplar birlikte)' : ''}</div><div class="n">${fmtTL0(kalan)}</div>
       ${m.bekleyen || m.bkKredi || m.bkDuz ? `<div style="font-size:13px;margin-top:6px;color:#fcd34d">Bu ay ödenecekler: ${[m.bekleyen ? `kart ${fmtTL0(m.bekleyen)}` : '', m.bkKredi ? `kredi ${fmtTL0(m.bkKredi)}` : '', m.bkDuz ? `düzenli ${fmtTL0(m.bkDuz)}` : ''].filter(Boolean).join(' · ')}${m.upGelir ? ` · beklenen gelir +${fmtTL0(m.upGelir)}` : ''}<br>Ay sonu tahmini kalan <b style="white-space:nowrap">${fmtTL0(m.kalanSonra)}</b></div>` : m.upGelir ? `<div style="font-size:13px;margin-top:6px;color:#fcd34d">Beklenen gelir +${fmtTL0(m.upGelir)} · ay sonu tahmini kalan <b>${fmtTL0(m.kalanSonra)}</b></div>` : ''}</div>
   </div>
+  ${m.avans ? `<div class="hint warn" style="margin:0 0 12px">${ymLabel(M)} kalanının içinde <b>${fmtTL0(m.avans)}</b> karttan çekilen nakit avans var. Gelir değil, karta borç.</div>` : ''}
   ${(() => { const T = today(), over = (S.accts || []).filter(a => a.limit && acctBal(a, T) < -a.limit); const isCur = M === ymOf(T);
     const net = isCur ? (S.accts || []).reduce((t, a) => t + (acctBal(a, ymd(addM(M, -1), dim(addM(M, -1)))) - acctBal(a, T)), 0) : 0;
     return (over.length ? `<div class="hint warn" style="margin:0 0 12px">⚠ Limit aşıldı: ${over.map(a => `${esc(a.name)} ${fmtTL0(acctBal(a, T))} (limit ${fmtTL0(a.limit)})`).join(', ')}</div>` : '')
@@ -1060,7 +1072,7 @@ function vOzet() {
   ${hasDebtStuff ? costBox() : ''}
   <div class="box"><div class="row"><h3 style="margin:0">Birikim hedefi</h3><button class="link" id="goalBtn">${S.goal && S.goal.amt ? 'Değiştir' : 'Hedef koy'}</button></div>
     ${S.goal && S.goal.amt ? (() => { const g = S.goal.amt, T = today(), isCur0 = M === ymOf(T);
-      const left = m.kalanSonra + m.birikim - (isCur0 ? m.bkFaiz : 0), pct = Math.max(0, Math.min(1, left / g)), isCur = M === ymOf(today()), daysLeft = isCur ? dim(M) - +today().slice(8) + 1 : 0, spendable = left - g;
+      const left = m.kalanSonra - m.avansSonra + m.birikim - (isCur0 ? m.bkFaiz : 0), pct = Math.max(0, Math.min(1, left / g)), isCur = M === ymOf(today()), daysLeft = isCur ? dim(M) - +today().slice(8) + 1 : 0, spendable = left - g;
       return `<div class="row" style="margin-top:8px"><span class="mute">Biriktirilen + tahmini kalan / hedef</span><b style="white-space:nowrap" class="${left >= g ? 'grn' : 'red'}">${fmtTL0(left)} / ${fmtTL0(g)}</b></div>
       <div class="bar"><i class="${left >= g ? '' : 'w'}" style="width:${pct * 100}%"></i></div>
       ${isCur && !m.gelir && !m.upGelir ? '<div class="mute" style="margin-top:8px">Bu ay henüz gelir girmedin; hedef hesabı gelir girince anlamlı olur.</div>' : ''}
@@ -1095,13 +1107,13 @@ function vOzet() {
   <div class="box"><h3>Son 6 ay: gelir ve gider</h3>
     <svg viewBox="0 0 300 140" width="100%" height="140">
       ${trend.map((t, i) => { const x = 12 + i * 48, hg = t.gelir / tmx * 96, hd = t.gider / tmx * 96;
-        return `<rect x="${x - 4}" y="0" width="40" height="128" fill="transparent" data-tip="${ymLabel(t.ym)} · gelir ${fmtTL0(t.gelir)} · gider ${fmtTL0(t.gider)} · kalan ${fmtTL0(t.gelir - t.gider - t.bir)}"/><rect pointer-events="none" x="${x}" y="${108 - hg}" width="15" height="${hg}" fill="#0b6e4f" rx="2"/><rect pointer-events="none" x="${x + 16}" y="${108 - hd}" width="15" height="${hd}" fill="#b42318" rx="2"/>
+        return `<rect x="${x - 4}" y="0" width="40" height="128" fill="transparent" data-tip="${ymLabel(t.ym)} · gelir ${fmtTL0(t.gelir)} · gider ${fmtTL0(t.gider)} · kalan ${fmtTL0(t.kal)}"/><rect pointer-events="none" x="${x}" y="${108 - hg}" width="15" height="${hg}" fill="#0b6e4f" rx="2"/><rect pointer-events="none" x="${x + 16}" y="${108 - hd}" width="15" height="${hd}" fill="#b42318" rx="2"/>
         <text x="${x + 15}" y="124" font-size="10" text-anchor="middle" fill="${t.ym === M ? '#111827' : '#5b6576'}" font-weight="${t.ym === M ? 700 : 400}">${ymShort(t.ym)}${t.ym.slice(0, 4) !== M.slice(0, 4) ? ' ' + t.ym.slice(2, 4) : ''}</text>`; }).join('')}
-      <polyline fill="none" stroke="#1d4ed8" stroke-width="2" points="${trend.map((t, i) => `${27 + i * 48},${108 - Math.max(0, (t.gelir - t.gider - t.bir)) / tmx * 96}`).join(' ')}"/>
+      <polyline fill="none" stroke="#1d4ed8" stroke-width="2" points="${trend.map((t, i) => `${27 + i * 48},${108 - Math.max(0, t.kal) / tmx * 96}`).join(' ')}"/>
     </svg>
     <div class="legend"><span><i style="background:#0b6e4f"></i>Gelir</span><span><i style="background:#b42318"></i>Gider</span><span><i style="background:#1d4ed8"></i>Artan</span></div>
     <table class="st" style="margin-top:8px"><tr><td class="mute">Ay</td><td class="mute" style="text-align:right">Gelir · Gider · (Birikim) · Kalan</td></tr>
-    ${trend.slice().reverse().map(t => `<tr><td>${ymLabel(t.ym)}</td><td>${fmtTL0(t.gelir)} · ${fmtTL0(t.gider)}${t.bir ? ` · <span style="color:#1d4ed8">${fmtTL0(t.bir)}</span>` : ''} · <span class="${t.gelir - t.gider - t.bir >= 0 ? 'grn' : 'red'}">${fmtTL0(t.gelir - t.gider - t.bir)}</span></td></tr>`).join('')}</table>
+    ${trend.slice().reverse().map(t => `<tr><td>${ymLabel(t.ym)}</td><td>${fmtTL0(t.gelir)} · ${fmtTL0(t.gider)}${t.bir ? ` · <span style="color:#1d4ed8">${fmtTL0(t.bir)}</span>` : ''} · <span class="${t.kal >= 0 ? 'grn' : 'red'}">${fmtTL0(t.kal)}</span></td></tr>`).join('')}</table>
   </div>
 
   ${hasCards ? `<div class="box"><h3>Önümüzdeki aylarda kart ödemeleri</h3><div class="mute" style="margin:-4px 0 6px">Ödenmemiş kısımlar (yapılan ödemeler ve alacak düşülmüş)</div>
@@ -1237,7 +1249,7 @@ function loanSheet(id) {
   });
 }
 function payTxs(id) {
-  return S.tx.filter(t => t.pay === id || t.card === id).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  return S.tx.filter(t => t.pay === id || t.card === id || t.from === id).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 }
 function payTxSheet(id) {
   const k = card(id), ac = acct(id), all = payTxs(id), arr = all.slice(0, 400);
@@ -1286,11 +1298,13 @@ function acctSheet(id) {
     if (id) $('#hx', box).onclick = () => {
       if (!window.confirm('Hesap silinsin mi? Bu hesaptan yapılan harcama ve ödemeler geçmişte kalır, nakitten yapılmış sayılır; hesaba para yatırma kayıtları silinir.')) return;
       if (!snapOrAsk(`“${a.name}” hesabı silinmeden önce`)) return;
-      S.tx = S.tx.filter(t => !(t.pay === id && t.kind === 'transfer'));
+      const nb = nkBal();
+      S.tx.forEach(t => { if (t.kind === 'transfer') { if (t.from === id) delete t.from; if (t.pay === id) t.pay = 'nakit'; } });
+      S.tx = S.tx.filter(t => !(t.kind === 'transfer' && t.pay === 'nakit' && !t.from)); // nakit ↔ silinen hesap
       S.tx.forEach(t => { if (t.pay === id) t.pay = 'nakit'; });
       (S.loans || []).forEach(l => { if (l.pay === id) l.pay = 'nakit'; });
       S.recur.forEach(r => { if (r.pay === id) r.pay = 'nakit'; });
-      S.tx = S.tx.filter(t => t.pay !== id); S.accts = S.accts.filter(x => x.id !== id);
+      S.accts = S.accts.filter(x => x.id !== id); setNk(nb);
       if (form.pay === id) form.pay = 'nakit';
       save(); closeSheet(); vKartlar(); toast('Hesap silindi', false, () => { if (restoreSnapshot()) go('kartlar'); });
     };
@@ -1329,18 +1343,21 @@ function bindAccts() {
   $$('[data-dep]').forEach(b => b.onclick = () => depositSheet(b.dataset.dep));
   $$('[data-fz]').forEach(b => b.onclick = () => { const [id, ym] = b.dataset.fz.split('|'); interestSheet(id, ym); });
   if ($('#na2')) $('#na2').onclick = () => acctSheet(null);
+  if ($('#esB')) $('#esB').onclick = () => syncSheet();
+  if ($('#avB')) $('#avB').onclick = () => advanceSheet();
   $$('[data-ah]').forEach(b => b.onclick = () => payTxSheet(b.dataset.ah));
   $$('#view [data-tx]').forEach(el => el.onclick = () => editTx(el.dataset.tx));
 
 }
 function vKartlar() {
+  const topBtns = S.cards.length || (S.accts || []).length ? `<div class="grid2" style="margin-bottom:12px"><button class="btn sec" style="margin:0" id="esB">Durumu eşitle</button>${S.cards.length ? '<button class="btn sec" style="margin:0" id="avB">Nakit avans</button>' : ''}</div>` : '';
   const addBtns = `<div class="grid2"><button class="btn sec" id="nc">＋ Kart ekle</button><button class="btn sec" id="na2">＋ Esnek hesap (KMH)</button></div>`;
   if (!S.cards.length) {
-    $('#view').innerHTML = acctBlock() + `<div class="box"><div class="empty">Henüz kredi kartı yok.<br>Kartlarını ekleyince ekstre, taksit ve son ödeme takibi burada görünür.</div>${addBtns}</div>`;
+    $('#view').innerHTML = topBtns + acctBlock() + `<div class="box"><div class="empty">Henüz kredi kartı yok.<br>Kartlarını ekleyince ekstre, taksit ve son ödeme takibi burada görünür.</div>${addBtns}</div>`;
     $('#nc').onclick = () => cardSheet(null, () => vKartlar()); bindAccts(); return;
   }
   const items = cardItems();
-  $('#view').innerHTML = acctBlock() + S.cards.map(c => {
+  $('#view').innerHTML = topBtns + acctBlock() + S.cards.map(c => {
     const o = openStmt(c);
     const prev = addM(o, -1);
     const st = ym => items.filter(x => x.c === c && x.stmt === ym);
@@ -1398,7 +1415,7 @@ function stmtSheet(id, ym) {
     <button class="btn sec" id="ss">Kaydet</button>
     ${p.cut || p.due ? '<button class="btn sec" id="sr">Varsayılan tarihlere dön</button>' : ''}
     <div class="lbl">Bu ekstredeki hareketler · ${fmtTL(items.filter(x => !x.pre).reduce((a, x) => a + x.amt, 0))}</div>
-    <div class="list">${items.length ? items.sort((a, b) => a.tx.date.localeCompare(b.tx.date)).map(x => `<div class="it"><div class="l"><div class="t">${esc((cat(x.tx.cat) || {}).name)}${x.tx.note ? ' · ' + esc(x.tx.note) : ''}</div><div class="s">${dLabel(x.tx.date)}${x.n > 1 ? ` · taksit ${x.i}/${x.n}` : ''}${x.pre ? ' · önceden ödendi' : ''}</div></div><div class="v">${fmtTL(x.amt)}</div></div>`).join('') : '<div class="empty">Hareket yok.</div>'}</div>`, box => {
+    <div class="list">${items.length ? items.sort((a, b) => a.tx.date.localeCompare(b.tx.date)).map(x => `<div class="it"><div class="l"><div class="t">${esc(itemName(x.tx))}${x.tx.note ? ' · ' + esc(x.tx.note) : ''}</div><div class="s">${dLabel(x.tx.date)}${x.n > 1 ? ` · taksit ${x.i}/${x.n}` : ''}${x.pre ? ' · önceden ödendi' : ''}</div></div><div class="v">${fmtTL(x.amt)}</div></div>`).join('') : '<div class="empty">Hareket yok.</div>'}</div>`, box => {
     $('#ss', box).onclick = () => {
       const cut = $('#sc', box).value, due = $('#sd', box).value;
       if (!cut || !due) { toast('Tarihleri gir', true); return; }
@@ -1440,14 +1457,14 @@ function paySheet(c, ym, remOv, dateOv) {
 function cardDetail(id) {
   const c = card(id), o = openStmt(c);
   const items = cardItems().filter(x => x.c === c);
-  const running = S.tx.filter(t => t.pay === id && t.kind === 'gider' && t.inst > 1).map(t => {
+  const running = S.tx.filter(t => ((t.pay === id && t.kind === 'gider') || t.from === id) && t.inst > 1).map(t => {
     const its = items.filter(x => x.tx === t), left = its.filter(x => x.stmt >= o);
     return { t, left: left.length, rest: left.reduce((a, x) => a + x.amt, 0), per: its[1] ? its[1].amt : t.amount / t.inst, end: its[its.length - 1].stmt };
   }).filter(r => r.left > 0).sort((a, b) => b.rest - a.rest);
   const stmts = cardStmts(c).slice().reverse().slice(0, 14);
   openSheet(`<h2>${esc(c.name)}</h2>
     <div class="lbl" style="margin-top:0">Süren taksitler (${running.length})</div>
-    <div class="list">${running.length ? running.map(r => `<div class="it"><div class="l"><div class="t">${esc((cat(r.t.cat) || {}).name)}${r.t.note ? ' · ' + esc(r.t.note) : ''}</div><div class="s">${fmtTL(r.t.amount)} · ${r.t.inst} taksit · aylık ${fmtTL(r.per)} · ${r.left} kaldı (son: ${ymShort(r.end)} ${r.end.slice(0, 4)})</div></div><div class="v">${fmtTL(r.rest)}</div></div>`).join('') : '<div class="empty">Süren taksit yok.</div>'}</div>
+    <div class="list">${running.length ? running.map(r => `<div class="it"><div class="l"><div class="t">${esc(itemName(r.t))}${r.t.note ? ' · ' + esc(r.t.note) : ''}</div><div class="s">${fmtTL(r.t.amount)} · ${r.t.inst} taksit · aylık ${fmtTL(r.per)} · ${r.left} kaldı (son: ${ymShort(r.end)} ${r.end.slice(0, 4)})</div></div><div class="v">${fmtTL(r.rest)}</div></div>`).join('') : '<div class="empty">Süren taksit yok.</div>'}</div>
     <div class="lbl">Ekstreler</div>
     <table class="st">${stmts.map(ym => { const v = stmtTotal(c, ym); const [cl, lb] = stmtState(c, ym); return `<tr><td>${ymLabel(ym)} <span class="tag ${cl}">${lb}</span></td><td>${fmtTL(v)}</td></tr>`; }).join('')}</table>`);
 }
@@ -1489,11 +1506,209 @@ function cardSheet(id, done) {
       const n = S.tx.filter(t => t.pay === id).length;
       if (!window.confirm(n ? `Bu kartta ${n} harcama var. Kart silinirse harcamaları da silinir (yaptığın kart ödemeleri nakit akışında kalır). Emin misin?` : 'Kart silinsin mi?')) return;
       if (!snapOrAsk(`“${c.name}” kartı silinmeden önce`)) return;
-      S.tx = S.tx.filter(t => t.pay !== id); S.recur.forEach(r => { if (r.pay === id) r.pay = 'nakit'; }); S.cards = S.cards.filter(x => x.id !== id);
+      const nb = nkBal();
+      S.tx.forEach(t => { if (t.from === id) delete t.from; });
+      S.tx = S.tx.filter(t => t.pay !== id && !(t.kind === 'transfer' && t.pay === 'nakit' && !t.from)); setNk(nb); S.recur.forEach(r => { if (r.pay === id) r.pay = 'nakit'; }); S.cards = S.cards.filter(x => x.id !== id);
       if (form.pay === id) form.pay = 'nakit';
       save(); closeSheet(); done && done(); toast('Kart silindi', false, () => { if (restoreSnapshot()) go('kartlar'); });
     };
   });
+}
+
+/* ---------- DURUMU EŞİTLE ----------
+   Kullanıcı bugünkü gerçek bakiyeleri yazar; uygulamadaki tutarla farkı kayda çevirir.
+   Bir yerden eksilen para başka yere girdiyse (nakit avans → esnek hesap, banka → kart ödemesi) aktarım sayılır;
+   yalnız açıkta kalan kısım "Kayıtsız" gider ya da gelir olur. Aktarım kaydı: { kind: 'transfer', from, pay }. */
+const sysCat = (sys, name, kind) => { let c = S.cats.find(x => x.sys === sys); if (!c) { c = { id: uid(), name, kind, limit: 0, sys }; S.cats.push(c); } return c; };
+const isKayitsiz = id => { const c = id && cat(id); return !!(c && c.sys === 'kayitsiz'); };
+// Nakit/banka toplamı yalnız eşitlemede sorulur: son yazılan tutar + o günden beri nakit kayıtları
+function nkFlow() {
+  const T = today(); let f = 0;
+  for (const t of S.tx) {
+    if (t.date > T) continue;
+    if (t.kind === 'transfer') { if (t.pay === 'nakit') f += t.amount; else if (!t.from) f -= t.amount; }
+    else if (t.pay === 'nakit') f += t.kind === 'gelir' ? t.amount : -t.amount;
+  }
+  return r2(f);
+}
+const nkBal = () => S.nk ? r2(S.nk.bal + nkFlow() - S.nk.flow) : null;
+const setNk = v => { if (v != null) S.nk = { bal: r2(v), flow: nkFlow() }; };
+const cardNet = c => r2(cardDebt(c) - (idx().credit[c.id] || 0));
+function pendFaiz(a) { // geçen ayın henüz kaydedilmemiş esnek hesap faizi (tahmini)
+  const prev = addM(ymOf(today()), -1); if (postedInterest(a, prev)) return null;
+  const amt = acctInterest(a, prev); return amt >= 0.01 ? { ym: prev, amt } : null;
+}
+// v: { nakit, accts: {id: bakiye}, cards: {id: borç}, gelir: {amt, to}, link, faiz: {id: true} }
+function syncPlan(v) {
+  const N = [], P = [], rows = [], tx = [], T = today(), G = v.gelir && v.gelir.amt > 0 ? v.gelir : null;
+  const sum = { gider: 0, gelir: 0, aktarim: 0, faiz: 0 }, adj = id => G && G.to === id ? G.amt : 0;
+  const put = (id, isCard, d) => { if (Math.abs(d) < 0.005) return; (d < 0 ? N : P).push({ id, card: isCard, amt: r2(Math.abs(d)) }); };
+  if (G) tx.push({ kind: 'gelir', amount: r2(G.amt), pay: G.to, c: 'G0', note: 'Girilmemiş gelir (eşitleme)' });
+  const nb = nkBal(), cash = v.nakit != null && nb != null;
+  if (v.nakit != null) { const d = cash ? r2(v.nakit - nb - adj('nakit')) : 0; rows.push({ n: 'Nakit / Banka', old: nb, now: v.nakit, d: cash ? r2(v.nakit - nb) : null }); if (cash) put('nakit', false, d); }
+  for (const a of S.accts || []) {
+    const now = v.accts[a.id]; if (now == null) continue;
+    const old = acctBal(a, T); let d = r2(now - old - adj(a.id)); rows.push({ n: a.name, old, now, d: r2(now - old) });
+    const f = d < 0 && v.faiz && v.faiz[a.id] ? pendFaiz(a) : null;
+    if (f) { const x = r2(Math.min(f.amt, -d)); tx.push({ kind: 'gider', amount: x, pay: a.id, c: 'F', faiz: f.ym, note: `${a.name} faizi ${ymShort(f.ym)} (tahmini)` }); sum.faiz += x; d = r2(d + x); }
+    put(a.id, false, d);
+  }
+  for (const c of S.cards) {
+    const now = v.cards[c.id]; if (now == null) continue;
+    const old = cardNet(c), d = r2(now - old); rows.push({ n: c.name, old, now, d, card: true }); put(c.id, true, -d);
+  }
+  const odeme = (id, pay, m) => { const c = card(id), o = openStmt(c), ym = cardStmts(c).find(y => stmtRemain(c, y) > 0.004) || o; tx.push({ kind: 'odeme', amount: m, pay, card: id, stmt: ym, note: `${c.name} ödemesi (eşitleme)` }); };
+  if (v.link !== false) {
+    const no = x => x.id === 'nakit' ? 0 : x.card ? 2 : 1, po = x => x.card ? 0 : x.id === 'nakit' ? 2 : 1;
+    N.sort((a, b) => no(a) - no(b)); P.sort((a, b) => po(a) - po(b));
+    for (const p of P) for (const n of N) {
+      const m = r2(Math.min(p.amt, n.amt)); if (m < 0.005) continue;
+      p.amt = r2(p.amt - m); n.amt = r2(n.amt - m); sum.aktarim += m;
+      if (p.card) { if (n.card) tx.push({ kind: 'transfer', amount: m, from: n.id, pay: 'nakit', note: 'Eşitleme' }); odeme(p.id, n.card ? 'nakit' : n.id, m); }
+      else tx.push({ kind: 'transfer', amount: m, from: n.id === 'nakit' ? undefined : n.id, pay: p.id, note: 'Eşitleme' });
+    }
+  }
+  for (const n of N) if (n.amt > 0.004) { tx.push({ kind: 'gider', amount: n.amt, pay: n.id, c: 'K', note: 'Eşitleme farkı' }); sum.gider += n.amt; }
+  for (const p of P) if (p.amt > 0.004) {
+    const gel = pay => { tx.push({ kind: 'gelir', amount: p.amt, pay, c: 'G', note: 'Eşitleme farkı' }); sum.gelir += p.amt; };
+    if (p.card) { if (cash) gel('nakit'); else sum.aktarim += p.amt; odeme(p.id, 'nakit', p.amt); }
+    else if (p.id === 'nakit' || cash || v.link === false) gel(p.id);
+    else { tx.push({ kind: 'transfer', amount: p.amt, pay: p.id, note: 'Eşitleme' }); sum.aktarim += p.amt; } // nakit sorulmadıysa: kendi paranı yatırdın
+  }
+  Object.keys(sum).forEach(k => sum[k] = r2(sum[k]));
+  return { rows, tx, sum, linkable: N.length > 0 && P.length > 0 };
+}
+function applySync(v) {
+  const pl = syncPlan(v), T = today(), es = uid();
+  const cid = { K: () => sysCat('kayitsiz', 'Kayıtsız', 'gider').id, G: () => sysCat('kayitsizg', 'Kayıtsız gelir', 'gelir').id, F: () => faizCat().id, G0: () => ((S.cats.find(c => c.kind === 'gelir' && !c.sys) || {}).id || null) };
+  for (const x of pl.tx) { const { c, ...t } = x; S.tx.push(Object.assign({ id: uid(), date: T, inst: 1, cat: c ? cid[c]() : null, es }, t)); }
+  if (v.nakit != null) setNk(v.nakit);
+  S.lastSync = Date.now(); save();
+  return pl;
+}
+function syncSheet() {
+  const A = S.accts || [], C = S.cards, nb = nkBal(), sg = {}, fz = {}; A.forEach(a => { sg[a.id] = acctBal(a, today()) < 0 ? -1 : 1; if (pendFaiz(a)) fz[a.id] = true; });
+  let link = true, gto = 'nakit';
+  const rest = c => r2(cardItems().filter(x => x.c === c && x.n > 1 && x.stmt > openStmt(c)).reduce((t, x) => t + x.amt, 0));
+  openSheet(`<h2>Durumu eşitle</h2>
+    <div class="mute">Bankalarının uygulamasına bak, <b>şu anki</b> tutarları yaz. Boş bıraktığın değişmez. Aradaki farkı uygulama tamamlar.</div>
+    ${A.length ? '<div class="lbl">Esnek hesaplar · bakiye</div>' : ''}${A.map(a => `<div style="margin-bottom:10px"><div class="row"><b>${esc(a.name)}</b><span class="mute">uygulamada ${fmtTL(acctBal(a, today()))}</span></div>
+      <div style="display:flex;gap:8px;margin-top:4px"><button class="chip" data-sg="${a.id}" style="flex:none;min-width:84px"></button><input class="fld" data-sa="${a.id}" inputmode="decimal" placeholder="Bakiye ₺"></div></div>`).join('')}
+    ${C.length ? '<div class="lbl">Kredi kartları · toplam borç</div>' : ''}${C.map(c => { const r = rest(c); return `<div style="margin-bottom:10px"><div class="row"><b>${esc(c.name)}</b><span class="mute">uygulamada ${fmtTL(cardNet(c))}</span></div>
+      <input class="fld" data-sc="${c.id}" inputmode="decimal" placeholder="Toplam borç ₺" style="margin-top:4px">${r ? `<div class="mute" style="margin-top:2px">Gelecek taksitler dahil (uygulamada ${fmtTL0(r)})</div>` : ''}</div>`; }).join('')}
+    ${C.length ? '<div class="mute">Toplam borç = kart limiti − kullanılabilir limit. Dönem borcu değil.</div>' : ''}
+    <div class="lbl">Nakit + banka hesaplarındaki paran (isteğe bağlı)</div><input class="fld" id="syN" inputmode="decimal" placeholder="Esnek hesaplar hariç toplam ₺">
+    <div class="mute" style="margin-top:2px">${nb == null ? 'İlk kez yazınca başlangıç olarak saklanır; farkı sonraki eşitlemelerde hesaplanır.' : `Uygulamanın hesabına göre ${fmtTL(nb)}`}</div>
+    <div class="lbl">Bu arada girmediğin maaş / gelir (varsa)</div><input class="fld" id="syG" inputmode="decimal" placeholder="Tutar ₺">
+    ${A.length ? `<div class="chips" id="syT" style="margin-top:8px"><button class="chip on" data-id="nakit">Nakit / Banka</button>${A.map(a => `<button class="chip" data-id="${a.id}">${esc(a.name)}</button>`).join('')}</div>` : ''}
+    <div id="syP"></div>
+    <button class="btn" id="syS">Eşitle</button>`, box => {
+    const bad = {};
+    const num = (el, sign) => { const t = el.value.trim(); if (!t) return null; const neg = /^[-−]/.test(t), x = parseAmount(t.replace(/^[-−]/, '')); if (!Number.isFinite(x) || x >= 1e12) { bad.x = true; return null; } return r2(x * (neg ? -1 : sign || 1)); };
+    const read = () => { delete bad.x; const v = { nakit: num($('#syN', box)), accts: {}, cards: {}, gelir: { amt: num($('#syG', box)) || 0, to: gto }, link, faiz: fz };
+      $$('[data-sa]', box).forEach(el => v.accts[el.dataset.sa] = num(el, sg[el.dataset.sa])); $$('[data-sc]', box).forEach(el => v.cards[el.dataset.sc] = num(el)); return v; };
+    const signs = () => $$('[data-sg]', box).forEach(b => { const m = sg[b.dataset.sg] < 0; b.textContent = m ? 'Eksi (−)' : 'Artı (+)'; b.style.color = m ? 'var(--red)' : ''; });
+    const draw = () => {
+      const v = read(), pl = syncPlan(v), el = $('#syP', box);
+      if (bad.x) { el.innerHTML = '<div class="hint warn">Bir tutar okunamadı. Örnek: 12.350,75</div>'; return; }
+      if (!pl.rows.length && !pl.tx.length) { el.innerHTML = ''; return; }
+      const warn = C.filter(c => { const now = v.cards[c.id], r = rest(c); return now != null && r > 1 && cardNet(c) - now >= r * 0.9; });
+      const fa = A.filter(a => v.accts[a.id] != null && pendFaiz(a) && v.accts[a.id] < acctBal(a, today()) + (v.gelir.to === a.id ? v.gelir.amt : 0) - 0.004);
+      el.innerHTML = `<div class="lbl">Sonuç</div><table class="st">${pl.rows.map(r => `<tr><td>${esc(r.n)}<div class="mute">${r.old == null ? 'başlangıç' : fmtTL(r.old)} → ${fmtTL(r.now)}</div></td><td class="${r.d == null || Math.abs(r.d) < 0.005 ? '' : (r.card ? r.d > 0 : r.d < 0) ? 'red' : 'grn'}">${r.d == null ? '—' : Math.abs(r.d) < 0.005 ? 'aynı' : (r.d > 0 ? '+' : '') + fmtTL(r.d)}</td></tr>`).join('')}</table>
+        ${warn.length ? `<div class="hint warn">${warn.map(c => esc(c.name)).join(', ')}: borç çok düşmüş görünüyor. Gelecek taksitleri de kattığından emin ol.</div>` : ''}
+        ${fa.map(a => `<label class="row" style="margin-top:10px"><span>${esc(a.name)} farkının ${fmtTL(pendFaiz(a).amt)} kadarı ${ymShort(pendFaiz(a).ym)} faizi (tahmini)</span><input type="checkbox" data-sf="${a.id}" ${fz[a.id] ? 'checked' : ''} style="width:22px;height:22px;flex:none"></label>`).join('')}
+        ${pl.linkable || !link ? `<label class="row" style="margin-top:10px"><span>Artan ve azalanları birbirine say<div class="mute">Nakit avans, kart ödemesi, hesaplar arası para gibi. Kapatırsan girenler gelir, çıkanlar harcama olur.</div></span><input type="checkbox" id="syL" ${link ? 'checked' : ''} style="width:22px;height:22px;flex:none"></label>` : ''}
+        <div class="hint">${[pl.sum.gider ? `<b>${fmtTL(pl.sum.gider)}</b> “Kayıtsız” harcama yazılacak` : 'Kayıtsız harcama çıkmadı', pl.sum.faiz ? `<b>${fmtTL(pl.sum.faiz)}</b> faiz yazılacak` : '', pl.sum.aktarim ? `<b>${fmtTL(pl.sum.aktarim)}</b> aktarım ya da ödeme sayılacak (harcama değil)` : '', pl.sum.gelir ? `<b>${fmtTL(pl.sum.gelir)}</b> “Kayıtsız gelir” yazılacak` : ''].filter(Boolean).join('<br>')}</div>`;
+      if ($('#syL', box)) $('#syL', box).onchange = e => { link = e.target.checked; draw(); };
+      $$('[data-sf]', box).forEach(b => b.onchange = () => { fz[b.dataset.sf] = b.checked; draw(); });
+    };
+    signs();
+    $$('[data-sg]', box).forEach(b => b.onclick = () => { sg[b.dataset.sg] *= -1; signs(); draw(); });
+    $$('#syT .chip', box).forEach(b => b.onclick = () => { gto = b.dataset.id; $$('#syT .chip', box).forEach(x => x.classList.toggle('on', x === b)); draw(); });
+    $$('input.fld', box).forEach(i => i.oninput = draw);
+    $('#syS', box).onclick = () => {
+      const v = read(); if (bad.x) { toast('Bir tutar okunamadı, düzelt', true); return; }
+      const pl = syncPlan(v); if (!pl.rows.length && !pl.tx.length) { toast('En az bir tutar yaz', true); return; }
+      if (!snapOrAsk('eşitlemeden önce')) return;
+      applySync(v); closeSheet(); go(TAB);
+      toast(pl.sum.gider ? `Eşitlendi · ${fmtTL0(pl.sum.gider)} kayıtsız harcama` : 'Eşitlendi', false, () => { if (restoreSnapshot()) go(TAB); });
+    };
+  });
+}
+// Kayıtsız tutarın içinden bilinen harcamayı ayır
+function splitSheet(id) {
+  const t = S.tx.find(x => x.id === id); if (!t) return;
+  const cats = S.cats.filter(c => c.kind === 'gider' && !c.sys || c.sys === 'faiz' || c.sys === 'kredi'); let cid = null;
+  openSheet(`<h2>Kayıtsız · ${fmtTL(t.amount)}</h2>
+    <div class="mute">${dLabelY(t.date)} · ${esc(payName(t.pay))}. Hatırladığın harcamayı buradan ayır; ayrıca girersen iki kez sayılır.</div>
+    <div class="lbl">Ayrılacak tutar ₺</div><input class="fld" id="spA" inputmode="decimal" placeholder="en çok ${fmtN(t.amount)}">
+    <div class="lbl">Kategori</div><div class="chips" id="spC">${cats.map(c => `<button class="chip" data-id="${c.id}">${esc(c.name)}</button>`).join('')}</div>
+    <div class="lbl">Not (isteğe bağlı)</div><input class="fld" id="spN">
+    <button class="btn" id="spS">Ayır</button><button class="btn sec" id="spE">Kaydı düzenle / sil</button>`, box => {
+    $$('#spC .chip', box).forEach(b => b.onclick = () => { cid = b.dataset.id; $$('#spC .chip', box).forEach(x => x.classList.toggle('on', x === b)); });
+    $('#spE', box).onclick = () => { closeSheet(); editTx(id, true); };
+    $('#spS', box).onclick = () => {
+      const a = r2(parseAmount($('#spA', box).value));
+      if (!(a > 0)) { toast('Tutar gir', true); return; }
+      if (a > t.amount + 0.004) { toast(`En çok ${fmtTL(t.amount)} ayırabilirsin`, true); return; }
+      if (!cid) { toast('Kategori seç', true); return; }
+      const note = $('#spN', box).value.trim(), left = r2(t.amount - a);
+      if (left < 0.005) { t.cat = cid; if (note) t.note = note; }
+      else { t.amount = left; S.tx.push({ id: uid(), kind: 'gider', amount: a, date: t.date, cat: cid, pay: t.pay, inst: t.inst || 1, note, es: t.es }); }
+      save(); closeSheet(); go(TAB); if (left >= 0.005) splitSheet(id); toast(left < 0.005 ? 'Tamamı kategoriye yazıldı' : `Ayrıldı · ${fmtTL(left)} kayıtsız kaldı`);
+    };
+  });
+}
+/* ---------- NAKİT AVANS ---------- */
+function advanceSheet() {
+  if (!S.cards.length) { toast('Önce Kartlar sekmesinden kartını ekle', true); return; }
+  const A = S.accts || []; let cid = S.cards.length === 1 ? S.cards[0].id : null, to = 'nakit', n = 1;
+  openSheet(`<h2>Nakit avans</h2>
+    <div class="mute">Kart borcun artar, para seçtiğin yere geçer. Harcama sayılmaz; yalnız ücret ve faizi gider olur.</div>
+    <div class="lbl">Hangi karttan</div><div class="chips" id="avC">${S.cards.map(c => `<button class="chip ${c.id === cid ? 'on' : ''}" data-id="${c.id}">${esc(c.name)}</button>`).join('')}</div>
+    <div class="lbl">Para nereye geçti</div><div class="chips" id="avT"><button class="chip on" data-id="nakit">Nakit / Banka</button>${A.map(a => `<button class="chip" data-id="${a.id}">${esc(a.name)} (${fmtTL0(acctBal(a, today()))})</button>`).join('')}</div>
+    <div class="grid2"><div><div class="lbl">Çekilen tutar ₺</div><input class="fld" id="avA" inputmode="decimal"></div><div><div class="lbl">Ücret + faiz ₺</div><input class="fld" id="avF" inputmode="decimal" placeholder="biliyorsan"></div></div>
+    <div class="lbl">Taksit</div><div class="chips" id="avI">${[1, 3, 6, 9, 12].map(k => `<button class="chip ${k === 1 ? 'on' : ''}" data-n="${k}">${k === 1 ? 'Taksitsiz' : k}</button>`).join('')}<input id="avX" class="fld" style="width:80px" inputmode="numeric" placeholder="ör. 4"></div>
+    <div class="lbl">Tarih</div><input type="date" min="2000-01-01" max="${today()}" class="fld" id="avD" value="${today()}">
+    <div id="avP"></div>
+    <button class="btn" id="avS">Kaydet</button>`, box => {
+    const val = q => r2(parseAmount($(q, box).value)) || 0;
+    const draw = () => {
+      const a = val('#avA'), f = val('#avF'), c = card(cid), ac = acct(to), d = validDate($('#avD', box).value) ? $('#avD', box).value : today();
+      $$('#avI .chip', box).forEach(b => b.classList.toggle('on', +b.dataset.n === n));
+      if (!(a > 0) || !c) { $('#avP', box).innerHTML = ''; return; }
+      const st = stmtFor(c, d), av = c.limit ? c.limit - cardNet(c) - a - f : 0;
+      $('#avP', box).innerHTML = `<div class="hint ${av < 0 ? 'warn' : ''}">${esc(c.name)} borcu: ${fmtTL(cardNet(c))} → <b>${fmtTL(cardNet(c) + a + f)}</b>${ac ? `<br>${esc(ac.name)}: ${fmtTL(acctBal(ac, today()))} → <b>${fmtTL(acctBal(ac, today()) + (d >= (ac.openDate || '') ? a : 0))}</b>` : ''}<br>${n > 1 ? `${n} taksit × ${fmtTL((a + f) / n)}, ilki ${ymLabel(st)} ekstresinde` : `${ymLabel(st)} ekstresinde · son ödeme ${dLabelY(dueDate(c, st))}`}${av < 0 ? '<br><b>Kart limiti aşılıyor</b>' : ''}${ac && d < (ac.openDate || '') ? '<br>Tarih, hesabın bakiye tarihinden önce; hesap bakiyesi değişmez.' : ''}</div>${f ? '' : '<div class="mute" style="margin-top:6px">Ücreti şimdi bilmiyorsan boş bırak; ekstrede görünce karttan “Faiz” gideri olarak girersin.</div>'}`;
+    };
+    $$('#avC .chip', box).forEach(b => b.onclick = () => { cid = b.dataset.id; $$('#avC .chip', box).forEach(x => x.classList.toggle('on', x === b)); draw(); });
+    $$('#avT .chip', box).forEach(b => b.onclick = () => { to = b.dataset.id; $$('#avT .chip', box).forEach(x => x.classList.toggle('on', x === b)); draw(); });
+    $$('#avI .chip', box).forEach(b => b.onclick = () => { n = +b.dataset.n; $('#avX', box).value = ''; draw(); });
+    $('#avX', box).oninput = e => { const k = parseInt(e.target.value); n = k > 0 && k <= 48 ? k : 1; draw(); };
+    ['#avA', '#avF'].forEach(q => $(q, box).oninput = draw); $('#avD', box).onchange = draw;
+    $('#avS', box).onclick = () => {
+      const a = val('#avA'), ft = $('#avF', box).value.trim(), f = val('#avF'), d = $('#avD', box).value;
+      if (!cid) { toast('Kartı seç', true); return; }
+      if (!(a > 0 && a < 1e12)) { toast('Çekilen tutarı gir', true); return; }
+      if (ft && !Number.isFinite(parseAmount(ft))) { toast('Ücret okunamadı', true); return; }
+      if (!validDate(d) || d > today()) { toast('Geçerli bir tarih seç', true); return; }
+      if (S.tx.some(t => t.kind === 'transfer' && t.from === cid && t.date === d && Math.abs(t.amount - a) < 0.005) && !window.confirm('Aynı gün, aynı karttan aynı tutarda bir avans zaten var. Yine de eklensin mi?')) return;
+      const av = uid(), c = card(cid), ids = [uid(), uid()];
+      S.tx.push({ id: ids[0], kind: 'transfer', amount: a, date: d, cat: null, from: cid, pay: to, inst: n, note: '', av });
+      if (f > 0) S.tx.push({ id: ids[1], kind: 'gider', amount: f, date: d, cat: faizCat().id, pay: cid, inst: n, note: 'Nakit avans ücreti', av });
+      save(); closeSheet(); go(TAB); toast(`Avans kaydedildi · ${c.name}`, false, () => { S.tx = S.tx.filter(t => t.av !== av); save(); go(TAB); });
+    };
+  });
+}
+/* ---------- uzun süre kayıt girilmediyse ---------- */
+function lastEntryAt() { let m = S.lastSync || 0; for (const t of S.tx) if (!t.loan && !t.recur) { const a = addedAt(t); if (a > m) m = a; } return m; }
+function staleDays() { const l = lastEntryAt(); return l && S.tx.length >= 5 ? Math.floor((Date.now() - l) / 864e5) : 0; }
+function staleHint() { const d = staleDays(); return d >= 7 ? `<div class="hint warn" data-es="1" style="margin:0 0 12px">${d} gündür kayıt girmedin. Tek tek girme, bugünkü bakiyeleri yaz yeter · <b>Durumu eşitle ›</b></div>` : ''; }
+function bindStale() { $$('[data-es]').forEach(el => el.onclick = syncSheet); }
+function syncNotifs(now) {
+  const l = lastEntryAt(); if (!l || S.tx.length < 5) return [];
+  const mk = (id, base) => { const d = new Date(base); d.setHours(20, 30, 0, 0); return { id, title: 'Eşitleyelim mi?', body: 'Bir süredir kayıt girmedin. Yalnız güncel bakiyeleri yazman yeter.', extra: { go: 'esitle' }, schedule: { at: d, allowWhileIdle: true } }; };
+  const first = l + 7 * 864e5, b = first > now ? first : now + 7 * 864e5;
+  return [mk(901, b), mk(902, b + 14 * 864e5)].filter(x => x.schedule.at.getTime() > now);
 }
 
 /* ---------- BİRİKİM ---------- */
@@ -1651,16 +1866,22 @@ function assetSheet(id, dir0) {
 /* ---------- DİĞER ---------- */
 function vDiger() {
   $('#view').innerHTML = `<div class="box list">
-    ${[['islemler', 'Tüm işlemler', 'Aylara göre liste, düzenle, sil'], ['duzenli', 'Düzenli ödemeler', 'Kira, fatura, abonelik… her ay kendiliğinden eklenir'], ['kategoriler', 'Kategoriler ve limitler', 'Aylık bütçe limiti koy, aşınca uyarı al'], ['neolur', 'Ne olur? hesapla', 'Harcamayı kısarsam, gelirim artarsa, tüm borçlarımı ne zaman kapatırım'], ['yedek', 'Yedekle / Excel / geri yükle', 'Telefon değişirse verin kaybolmasın'], ['ayarlar', 'Ayarlar', 'Yazı boyutu, parmak izi kilidi, son ödeme hatırlatmaları'], ['yenilikler', 'Yenilikler', 'Son güncellemelerde neler değişti']]
+    ${[['esitle', 'Durumu eşitle', 'Girmeyi unuttuysan: yalnız bugünkü bakiyeleri yaz, farkı uygulama tamamlasın'], ['avans', 'Nakit avans', 'Karttan çektiğin parayı tek kayıtla gir'], ['islemler', 'Tüm işlemler', 'Aylara göre liste, düzenle, sil'], ['duzenli', 'Düzenli ödemeler', 'Kira, fatura, abonelik… her ay kendiliğinden eklenir'], ['kategoriler', 'Kategoriler ve limitler', 'Aylık bütçe limiti koy, aşınca uyarı al'], ['neolur', 'Ne olur? hesapla', 'Harcamayı kısarsam, gelirim artarsa, tüm borçlarımı ne zaman kapatırım'], ['yedek', 'Yedekle / Excel / geri yükle', 'Telefon değişirse verin kaybolmasın'], ['ayarlar', 'Ayarlar', 'Yazı boyutu, parmak izi kilidi, son ödeme hatırlatmaları'], ['yenilikler', 'Yenilikler', 'Son güncellemelerde neler değişti']]
       .map(([k, t, s]) => `<div class="it" data-go="${k}"><div class="l"><div class="t">${t}</div><div class="s">${s}</div></div><div class="mute">›</div></div>`).join('')}
   </div><div class="mute" style="text-align:center">Bütçe Defteri${VER ? ' · sürüm ' + esc(VER) : ''} · veriler yalnız bu telefonda tutulur</div>
   <div class="box" style="margin-top:12px"><div class="row"><b>Güncelleme</b><button class="btn sm sec" id="updChk">Güncelleme var mı?</button></div><div id="updOut" style="margin-top:8px"></div></div>`;
   $('#updChk').onclick = checkUpdate;
-  $$('[data-go]').forEach(el => el.onclick = () => el.dataset.go === 'yenilikler' ? showNews() : go(el.dataset.go));
+  $$('[data-go]').forEach(el => el.onclick = () => el.dataset.go === 'yenilikler' ? showNews() : el.dataset.go === 'esitle' ? syncSheet() : el.dataset.go === 'avans' ? advanceSheet() : go(el.dataset.go));
 }
 /* ---------- Yenilikler ---------- */
 // Yeni sürümde bir madde eklemek için listenin başına daha büyük id ile ekle.
 const NEWS = [
+  { id: 2, title: 'Aralık 2026 · eşitleme', items: [
+    ['Durumu eşitle', 'Bir süre kayıt girmediysen tek tek girmene gerek yok: bankadaki güncel bakiyeleri ve kart borçlarını yaz, farkı uygulama tamamlar. Kartlar sekmesinin üstünde ve Diğer menüsünde.'],
+    ['Kayıtsız kategorisi', 'Eşitlemede nereye gittiği bilinmeyen para “Kayıtsız” yazılır. Kayda dokunup içinden market, yemek gibi parçalar ayırabilirsin.'],
+    ['Nakit avans', 'Karttan çektiğin parayı tek ekranda gir: kart borcun artar, para seçtiğin hesaba geçer. Harcama sayılmaz; yalnız ücret ve faizi gider olur.'],
+    ['Eşitleme hatırlatması', '7 gün hiç kayıt girmezsen bildirim gelir. Ayarlar’dan kapatabilirsin.']
+  ] },
   { id: 1, title: 'Aralık 2026', items: [
     ['Yenilikler ekranı', 'Güncellemeden sonra neyin değiştiğini burada görürsün. Sonradan bakmak için: Diğer › Yenilikler.'],
     ['Çift kayıt uyarısı', 'Aynı gün, aynı tutar ve aynı ödeme yeriyle ikinci kez kayıt girersen sorar; istersen yine de eklersin.'],
@@ -1941,11 +2162,11 @@ async function shareFile(name, data, mime, title) {
 function exportCSV() {
   const q = (v, txt) => { v = String(v ?? ''); if (txt && /^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[;"\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   const num = n => String(r2(n)).replace('.', ',');
-  const TUR = { gider: 'Gider', gelir: 'Gelir', transfer: 'Hesaba yatırma', odeme: 'Kart ödemesi', birikim: 'Birikim' };
+  const TUR = { gider: 'Gider', gelir: 'Gelir', transfer: 'Aktarım', odeme: 'Kart ödemesi', birikim: 'Birikim' };
   const head = ['Tarih', 'Tür', 'Kategori', 'Tutar', 'Ödeme / hesap', 'Taksit', 'Aylık taksit', 'İlk ekstre', 'Son ödeme', 'Not', 'Geçmiş taksitler önceden ödendi'];
   const rows = [...S.tx].sort((a, b) => a.date.localeCompare(b.date)).map(t => {
-    const c = card(t.pay) && t.kind === 'gider' ? card(t.pay) : null, s0 = c ? stmtFor(c, t.date) : '';
-    return [t.date, TUR[t.kind] || t.kind, t.kind === 'odeme' ? payName(t.card) : t.kind === 'birikim' ? (t.atype && t.atype !== 'TL' ? `${ASSETS[t.atype].ad} ${String(t.qty).replace('.', ',')} ${ASSETS[t.atype].birim}` : 'TL birikim') : t.cat ? catName(t.cat) : (t.kind === 'gider' ? 'Belirsiz' : ''), num(t.amount), payName(t.pay), t.inst > 1 ? t.inst : '', t.inst > 1 ? (() => { const ct = Math.round(t.amount * 100), pc = Math.floor(ct / t.inst), f = ct - pc * (t.inst - 1); return f === pc ? num(pc / 100) : `${num(f / 100)} (ilk), ${num(pc / 100)}`; })() : '', s0 ? ymLabel(s0) : (t.stmt ? ymLabel(t.stmt) : ''), c ? dueDate(c, s0) : '', t.note || '', t.paidBefore ? 'Evet' : ''];
+    const c = t.kind === 'gider' ? card(t.pay) : t.from ? card(t.from) : null, s0 = c ? stmtFor(c, t.date) : '';
+    return [t.date, TUR[t.kind] || t.kind, t.kind === 'odeme' ? payName(t.card) : t.kind === 'birikim' ? (t.atype && t.atype !== 'TL' ? `${ASSETS[t.atype].ad} ${String(t.qty).replace('.', ',')} ${ASSETS[t.atype].birim}` : 'TL birikim') : t.cat ? catName(t.cat) : (t.kind === 'gider' ? 'Belirsiz' : t.from ? trName(t) : ''), num(t.amount), t.from ? `${payName(t.from)} → ${payName(t.pay)}` : payName(t.pay), t.inst > 1 ? t.inst : '', t.inst > 1 ? (() => { const ct = Math.round(t.amount * 100), pc = Math.floor(ct / t.inst), f = ct - pc * (t.inst - 1); return f === pc ? num(pc / 100) : `${num(f / 100)} (ilk), ${num(pc / 100)}`; })() : '', s0 ? ymLabel(s0) : (t.stmt ? ymLabel(t.stmt) : ''), c ? dueDate(c, s0) : '', t.note || '', t.paidBefore ? 'Evet' : ''];
   });
   const line = r => r.map((v, i) => q(v, [1, 2, 4, 7, 9, 10].includes(i))).join(';'), txt = r => r.map(v => /^-?\d+(,\d+)?$/.test(String(v)) ? String(v) : q(v, true)).join(';');
   const sec = (title, h, rs) => ['', '', txt([title]), txt(h)].concat(rs.length ? rs.map(txt) : [txt(['(yok)'])]);
@@ -2001,6 +2222,7 @@ function vAyarlar() {
     <div class="row"><span>Kart son ödeme günü, kredi taksiti ve düzenli ödeme bildirimi</span><input type="checkbox" id="no" ${n.on ? 'checked' : ''} style="width:22px;height:22px;flex:none"></div>
     <div class="lbl">Kaç gün önce</div><div class="chips" id="nd">${[1, 2, 3, 5, 7].map(d => `<button class="chip ${n.days === d ? 'on' : ''}" data-d="${d}">${d} gün</button>`).join('')}</div>
     <div class="mute" style="margin-top:8px">Ödenmemiş her ekstre, her kredi taksiti ve nakit/hesaptan ödenen her düzenli gider için seçtiğin gün önce saat 10:00'da ve ödeme günü sabah 09:30'da bildirim gelir (internet gerekmez, telefon yeniden başlasa da kalır). Haftada bir de yedek hatırlatması gelir.</div>
+    <div class="row" style="margin-top:12px"><span>7 gün kayıt girmezsem eşitlemeyi hatırlat</span><input type="checkbox" id="nsy" ${n.sync !== false ? 'checked' : ''} ${n.on ? '' : 'disabled'} style="width:22px;height:22px;flex:none"></div>
     <button class="btn sec" id="nt">Deneme bildirimi gönder</button></div>`;
   $('#back').onclick = () => go('diger');
   $$('#fz .chip').forEach(b => b.onclick = () => { S.zoom = +b.dataset.z; save(); applyZoom(); vAyarlar(); });
@@ -2014,7 +2236,8 @@ function vAyarlar() {
     } else { S.lock = false; save(); }
   };
   $$('[data-og]').forEach(el => el.onchange = () => { S.opt = Object.assign({ kripto: false, etf: false }, S.opt, { [el.dataset.og]: el.checked }); save(); if (el.checked) { toast(`${GROUPS[el.dataset.og]} açıldı · fiyatlar alınıyor`); fetchPrices(true); } else { recordNW(); toast(`${GROUPS[el.dataset.og]} gizlendi (kayıtların duruyor)`); } });
-  $('#no').onchange = e => { S.notif = Object.assign({ days: 3 }, S.notif, { on: e.target.checked }); save(); scheduleNotifs(true); };
+  $('#no').onchange = e => { S.notif = Object.assign({ days: 3 }, S.notif, { on: e.target.checked }); save(); scheduleNotifs(true); $('#nsy').disabled = !e.target.checked; };
+  $('#nsy').onchange = e => { S.notif = Object.assign({ on: true, days: 3 }, S.notif, { sync: e.target.checked }); save(); scheduleNotifs(true); };
   $$('#nd .chip').forEach(b => b.onclick = () => { S.notif = Object.assign({ on: true }, S.notif, { days: +b.dataset.d }); save(); scheduleNotifs(true); vAyarlar(); });
   $('#nt').onclick = async () => {
     const L = PL('LocalNotifications'); if (!NATIVE() || !L) { toast('Bildirim yalnız telefonda çalışır', true); return; }
@@ -2079,6 +2302,7 @@ async function _scheduleNotifs(ask) {
       const base = Math.max(now + 864e5, (S.lastBackup || now) + 7 * 864e5), d = new Date(base); d.setHours(20, 0, 0, 0);
       list.push({ id: 900, title: 'Yedek alma zamanı', body: 'Bütçe Defteri verilerinin yedeğini al: Diğer → Yedekle', schedule: { at: d, allowWhileIdle: true } });
     }
+    if (n.sync !== false) syncNotifs(now).forEach(x => list.push(x));
     const keep = new Set(list.map(x => x.id)), stale = pendIds.filter(id => !keep.has(id));
     if (stale.length) await L.cancel({ notifications: stale.map(id => ({ id })) });
     // Yalnız yeni ya da değişen bildirimleri kur: aynı kimlikle yeniden kurmak çubukta görünen bildirimi siler.
@@ -2166,6 +2390,7 @@ function setupNative() {
     C.Plugins.App.exitApp();
   });
   C.Plugins.App.addListener('resume', () => { const dc = dayRollover(), made = runRecurring() + runLoans(); if ((dc || made) && $('#sheet').hidden) go(TAB); pushWidget(); scheduleNotifs(); if (Date.now() - pausedAt > 30000) unlock(); });
+  const LN = PL('LocalNotifications'); if (LN && LN.addListener) LN.addListener('localNotificationActionPerformed', e => { if (e && e.notification && e.notification.extra && e.notification.extra.go === 'esitle') { go('kartlar'); syncSheet(); } });
   C.Plugins.App.addListener('pause', () => { pausedAt = Date.now(); });
   C.Plugins.App.addListener('appUrlOpen', e => route(e.url));
   C.Plugins.App.getLaunchUrl().then(r => r && route(r.url)).catch(() => { });
@@ -2226,4 +2451,4 @@ if (!S.prices || Date.now() - S.prices.got > 30 * 60 * 1000) fetchPrices(false);
 newsOnStart();
 
 // test için dışa aç
-if (!NATIVE()) window.__B = { widgetSnap, S: () => S, today, stmtFor, cutDate, dueDate, cardItems, monthCalc, debtCalc, setPer, save, runRecurring };
+if (!NATIVE()) window.__B = { acctBal, cardDebt, nkBal, idx, syncPlan, applySync, syncNotifs, normalize, spendByCat, widgetSnap, S: () => S, today, stmtFor, cutDate, dueDate, cardItems, monthCalc, debtCalc, setPer, save, runRecurring };
