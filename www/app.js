@@ -1866,16 +1866,50 @@ function assetSheet(id, dir0) {
 /* ---------- DİĞER ---------- */
 function vDiger() {
   $('#view').innerHTML = `<div class="box list">
-    ${[['esitle', 'Durumu eşitle', 'Girmeyi unuttuysan: yalnız bugünkü bakiyeleri yaz, farkı uygulama tamamlasın'], ['avans', 'Nakit avans', 'Karttan çektiğin parayı tek kayıtla gir'], ['islemler', 'Tüm işlemler', 'Aylara göre liste, düzenle, sil'], ['duzenli', 'Düzenli ödemeler', 'Kira, fatura, abonelik… her ay kendiliğinden eklenir'], ['kategoriler', 'Kategoriler ve limitler', 'Aylık bütçe limiti koy, aşınca uyarı al'], ['neolur', 'Ne olur? hesapla', 'Harcamayı kısarsam, gelirim artarsa, tüm borçlarımı ne zaman kapatırım'], ['yedek', 'Yedekle / Excel / geri yükle', 'Telefon değişirse verin kaybolmasın'], ['ayarlar', 'Ayarlar', 'Yazı boyutu, parmak izi kilidi, son ödeme hatırlatmaları'], ['yenilikler', 'Yenilikler', 'Son güncellemelerde neler değişti']]
+    ${[['esitle', 'Durumu eşitle', 'Girmeyi unuttuysan: yalnız bugünkü bakiyeleri yaz, farkı uygulama tamamlasın'], ['avans', 'Nakit avans', 'Karttan çektiğin parayı tek kayıtla gir'], ['islemler', 'Tüm işlemler', 'Aylara göre liste, düzenle, sil'], ['duzenli', 'Düzenli ödemeler', 'Kira, fatura, abonelik… her ay kendiliğinden eklenir'], ['kategoriler', 'Kategoriler ve limitler', 'Aylık bütçe limiti koy, aşınca uyarı al'], ['neolur', 'Ne olur? hesapla', 'Harcamayı kısarsam, gelirim artarsa, tüm borçlarımı ne zaman kapatırım'], ['yedek', 'Yedekle / Excel / geri yükle', 'Telefon değişirse verin kaybolmasın'], ['ayarlar', 'Ayarlar', 'Yazı boyutu, parmak izi kilidi, son ödeme hatırlatmaları'], ['yenilikler', 'Yenilikler', 'Son güncellemelerde neler değişti'], ['sifirla', 'Verileri sıfırla', 'Yalnız işlemleri ya da her şeyi sil, baştan başla']]
       .map(([k, t, s]) => `<div class="it" data-go="${k}"><div class="l"><div class="t">${t}</div><div class="s">${s}</div></div><div class="mute">›</div></div>`).join('')}
   </div><div class="mute" style="text-align:center">Bütçe Defteri${VER ? ' · sürüm ' + esc(VER) : ''} · veriler yalnız bu telefonda tutulur</div>
   <div class="box" style="margin-top:12px"><div class="row"><b>Güncelleme</b><button class="btn sm sec" id="updChk">Güncelleme var mı?</button></div><div id="updOut" style="margin-top:8px"></div></div>`;
   $('#updChk').onclick = checkUpdate;
-  $$('[data-go]').forEach(el => el.onclick = () => el.dataset.go === 'yenilikler' ? showNews() : el.dataset.go === 'esitle' ? syncSheet() : el.dataset.go === 'avans' ? advanceSheet() : go(el.dataset.go));
+  $$('[data-go]').forEach(el => el.onclick = () => el.dataset.go === 'yenilikler' ? showNews() : el.dataset.go === 'esitle' ? syncSheet() : el.dataset.go === 'avans' ? advanceSheet() : el.dataset.go === 'sifirla' ? resetSheet() : go(el.dataset.go));
+}
+/* ---------- Verileri sıfırla ---------- */
+// İşlemler silinir; tanımlar kalır. Silinen kayıtların taşıdığı bilgi (bakiye, ödenen taksit) tanıma aktarılır ki hiçbir şey geri üretilmesin.
+function withoutTx() {
+  const d = JSON.parse(JSON.stringify(S)), T = today(), cash = nkBal();
+  d.accts.forEach(a => { a.open = acctBal(acct(a.id), T); a.openDate = T; });
+  d.loans.forEach(l => { const o = loan(l.id), k = Math.min(loanPaidCount(o), o.count); if (k) { l.next = loanDate(o, k); l.paid0 = o.paid0 + k; l.count = o.count - k; } });
+  d.cards.forEach(c => { for (const k of Object.keys(c.per || {})) { delete c.per[k].paid; delete c.per[k].fz; } });
+  d.assets.forEach(a => { delete a.txId; });
+  d.nw = (d.nw || []).filter(x => x.m);
+  d.nk = cash == null ? null : { bal: cash, flow: 0 };
+  d.tx = []; delete d.lastSync;
+  return d;
+}
+function withoutAll() { const b = blank(); for (const k of ['zoom', 'theme', 'opt', 'notif', 'lock']) if (S[k] !== undefined) b[k] = S[k]; return b; }
+function resetSheet() {
+  openSheet(`<h2>Verileri sıfırla</h2>
+    <div class="box" style="margin:8px 0"><b>Önce yedek al</b><div class="mute" style="margin-top:4px">${S.lastBackup ? 'Son yedek: ' + new Date(S.lastBackup).toLocaleDateString('tr-TR') + '.' : 'Henüz yedek almadın.'} Silinen kayıtlar yedekten geri yüklenebilir.</div><button class="btn sec" id="rsB">Yedek dosyası oluştur</button></div>
+    <div class="box" style="margin:8px 0"><b>Yalnız işlemleri sil</b><div class="mute" style="margin-top:4px">${S.tx.length} işlem silinir, kart borçları sıfırlanır. Kartlar, hesaplar (bugünkü bakiyeleriyle), krediler, birikimler, kişilere borçlar, düzenli ödemeler ve kategoriler kalır.</div><button class="btn danger" id="rsT">İşlemleri sil</button></div>
+    <div class="box" style="margin:8px 0"><b>Her şeyi sil</b><div class="mute" style="margin-top:4px">Tüm kayıtlar, kartlar, hesaplar, krediler ve birikimler silinir; uygulama baştan başlar. Yalnız ayarların (görünüm, kilit, hatırlatma) kalır.</div><button class="btn danger" id="rsA">Her şeyi sil</button></div>
+    <button class="btn sec" id="rsX">Vazgeç</button>`, box => {
+    const run = (make, ask, why, msg) => {
+      if (!window.confirm(ask) || !snapOrAsk(why)) return;
+      const d = make(); BROKEN = null; setState(d); MONTH = ymOf(today()); closeSheet(); go('ozet');
+      toast(msg, false, () => { if (restoreSnapshot()) go('ozet'); });
+    };
+    $('#rsB', box).onclick = exportData;
+    $('#rsX', box).onclick = closeSheet;
+    $('#rsT', box).onclick = () => { if (!S.tx.length) { toast('Silinecek işlem yok', true); return; } run(withoutTx, `${S.tx.length} işlemin hepsi silinsin mi? Kart borçların da sıfırlanır.`, 'işlemler silinmeden önce', 'İşlemler silindi'); };
+    $('#rsA', box).onclick = () => run(withoutAll, 'HER ŞEY silinsin mi? Tüm işlemler, kartlar, hesaplar, krediler ve birikimler gider.', 'her şey silinmeden önce', 'Her şey silindi');
+  });
 }
 /* ---------- Yenilikler ---------- */
 // Yeni sürümde bir madde eklemek için listenin başına daha büyük id ile ekle.
 const NEWS = [
+  { id: 3, title: 'Aralık 2026 · sıfırlama', items: [
+    ['Verileri sıfırla', 'Diğer menüsünün altında. İster yalnız işlemleri sil (kartlar, hesaplar, krediler ve birikimler kalır), ister her şeyi silip baştan başla. Silmeden önceki hâline bir kez geri dönebilirsin.']
+  ] },
   { id: 2, title: 'Aralık 2026 · eşitleme', items: [
     ['Durumu eşitle', 'Bir süre kayıt girmediysen tek tek girmene gerek yok: bankadaki güncel bakiyeleri ve kart borçlarını yaz, farkı uygulama tamamlar. Kartlar sekmesinin üstünde ve Diğer menüsünde.'],
     ['Kayıtsız kategorisi', 'Eşitlemede nereye gittiği bilinmeyen para “Kayıtsız” yazılır. Kayda dokunup içinden market, yemek gibi parçalar ayırabilirsin.'],
