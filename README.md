@@ -9,6 +9,7 @@ Kişisel bütçe takip uygulaması (Android). Veriler yalnız telefonda tutulur.
 - Esnek hesap (KMH) bakiyesi ve işleyen faiz
 - Düzenli ödemeler, kategori limitleri, kategorisi sonra belirlenen harcamalar
 - Durumu eşitle: uzun süre kayıt girilmediyse yalnız güncel bakiyeler yazılır, farkı uygulama tamamlar
+- Borcu yapılandır: kartın tüm borcu (gelecek taksitler dahil) tek seferde krediye taşınır, kart kapatılabilir
 - Verileri sıfırla: yalnız işlemler ya da her şey; önceki hâle bir kez dönülebilir
 - Nakit avans tek kayıtla (kart borcu + hedef hesap + ücret)
 - Altın / döviz birikimi, güncel fiyatlar

@@ -152,3 +152,5 @@ body.dark input[type=month],body.dark input[type=date]{color-scheme:dark}
 body.dark .bar i[style*="var(--navy)"]{background:#8ea3c4!important}
 body.dark svg [stroke="#1d4ed8"]{stroke:#7aa2ff} body.dark [style*="background:#1d4ed8"]{background:#7aa2ff!important}
 html.dark{color-scheme:dark} html.dark input[type=checkbox]{accent-color:#2fa37a}
+
+.box.fold>h3{cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px}.box.fold>h3::after{content:'›';font-size:22px;line-height:1;opacity:.55;transform:rotate(90deg);transition:transform .15s}.box.fold.shut>h3::after{transform:none}.box.fold.shut>h3{margin:0}.box.fold.shut>:not(h3){display:none}
