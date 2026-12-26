@@ -143,7 +143,7 @@ function normalize(d) {
   o.loans = o.loans.filter(okId).map(l => Object.assign({}, l, { name: Str(l.name, 'Kredi'), amount: N(l.amount, 0.01, 1e12, 0), count: Math.round(N(l.count, 0, 600, 0)), paid0: Math.round(N(l.paid0, 0, 600, 0)), day: N(l.day, 1, 31, 1), rate: N(l.rate, 0, 20, 0), tur: ['konut', 'konut2'].includes(l.tur) ? l.tur : undefined, pay: o.accts.some(a => a.id === l.pay) || o.cards.some(c => c.id === l.pay) ? l.pay : 'nakit' })).filter(l => l.amount > 0);
   o.recur = o.recur.filter(okId).map(r => Object.assign({}, r, { name: Str(r.name, 'Düzenli'), kind: r.kind === 'gelir' ? 'gelir' : 'gider', day: N(r.day, 1, 31, 1), amount: N(r.amount, 0.01, 1e12, 0), cat: o.cats.some(c => c.id === r.cat) ? r.cat : null, pay: pays.has(r.pay) ? r.pay : 'nakit', start: /^\d{4}-\d\d$/.test(r.start) ? r.start : ymOf(today()), last: /^\d{4}-\d\d$/.test(r.last) ? r.last : null, active: r.active !== false })).filter(r => r.amount > 0);
   const KINDS = ['gider', 'gelir', 'birikim', 'odeme', 'transfer'];
-  o.tx = o.tx.filter(t => okId(t) && KINDS.includes(t.kind) && +t.amount < 1e12).map(t => Object.assign({}, t, { note: Str(t.note, ''), cat: o.cats.some(c => c.id === t.cat) ? t.cat : null, inst: Math.round(N(t.inst, 1, 120, 1)), atype: t.kind === 'birikim' ? (ASSETS[t.atype] ? t.atype : 'TL') : undefined, qty: t.kind === 'birikim' ? N(t.qty, 0, 1e12, 0) : undefined, stmt: /^\d{4}-\d\d$/.test(t.stmt) ? t.stmt : undefined, card: ID.test(String(t.card)) ? t.card : undefined, recur: ID.test(String(t.recur)) ? t.recur : undefined, loan: ID.test(String(t.loan)) ? t.loan : undefined, from: t.kind === 'transfer' && pays.has(t.from) && t.from !== 'nakit' ? t.from : undefined, av: ID.test(String(t.av)) ? t.av : undefined, es: ID.test(String(t.es)) ? t.es : undefined, faiz: /^\d{4}-\d\d$/.test(t.faiz) ? t.faiz : undefined, cfz: /^\d{4}-\d\d$/.test(t.cfz) ? t.cfz : undefined, paidBefore: validDate(t.paidBefore) ? t.paidBefore : undefined, pay: pays.has(t.pay) ? t.pay : 'nakit' })).filter(t => !(t.kind === 'odeme' && !t.stmt) && !(t.kind === 'transfer' && (t.from || 'nakit') === t.pay));
+  o.tx = o.tx.filter(t => okId(t) && KINDS.includes(t.kind) && +t.amount < 1e12).map(t => Object.assign({}, t, { note: Str(t.note, ''), cat: o.cats.some(c => c.id === t.cat) ? t.cat : null, inst: Math.round(N(t.inst, 1, 120, 1)), atype: t.kind === 'birikim' ? (ASSETS[t.atype] ? t.atype : 'TL') : undefined, qty: t.kind === 'birikim' ? N(t.qty, 0, 1e12, 0) : undefined, stmt: /^\d{4}-\d\d$/.test(t.stmt) ? t.stmt : undefined, card: ID.test(String(t.card)) ? t.card : undefined, recur: ID.test(String(t.recur)) ? t.recur : undefined, loan: ID.test(String(t.loan)) ? t.loan : undefined, lk: ID.test(String(t.lk)) ? t.lk : undefined, from: t.kind === 'transfer' && pays.has(t.from) && t.from !== 'nakit' ? t.from : undefined, av: ID.test(String(t.av)) ? t.av : undefined, es: ID.test(String(t.es)) ? t.es : undefined, faiz: /^\d{4}-\d\d$/.test(t.faiz) ? t.faiz : undefined, cfz: /^\d{4}-\d\d$/.test(t.cfz) ? t.cfz : undefined, paidBefore: validDate(t.paidBefore) ? t.paidBefore : undefined, pay: pays.has(t.pay) ? t.pay : 'nakit' })).filter(t => !(t.kind === 'odeme' && !t.stmt) && !(t.kind === 'transfer' && (t.from || 'nakit') === t.pay));
   o.nk = d.nk && typeof d.nk === 'object' && Number.isFinite(+d.nk.bal) && Number.isFinite(+d.nk.flow) ? { bal: r2(+d.nk.bal), flow: r2(+d.nk.flow) } : null;
   o.lastSync = N(d.lastSync, 0, 1e15, 0) || undefined;
   { const seen = new Set(); o.tx.forEach(t => { if (seen.has(t.id)) t.id = uid(); seen.add(t.id); }); }
@@ -729,6 +729,16 @@ function limitPreview(catId, M, add) {
   if (pct < 0.8) return '';
   return `<div class="hint warn">${esc(c.name)} limiti (${ymLabel(M)}): ${fmtTL0(after)} / ${fmtTL0(c.limit)} · %${Math.round(pct * 100)}${pct > 1 ? ' — limit aşılıyor' : ''}</div>`;
 }
+// Bakiye tarihinden önceki kayıt: yazılan bakiye bunu içeriyor mu? cb(true) = bakiyeye de ekle
+function abAsk(ac, date, inBal, cb, cancel) {
+  openSheet(`<h2>Bakiyede zaten var mı?</h2><div>${esc(ac.name)} bakiyesini <b>${dLabelY(ac.openDate)}</b> tarihiyle girdin. Bu kayıt daha önce: <b>${dLabelY(date)}</b>.</div>
+    <div class="mute" style="margin-top:6px">O gün yazdığın bakiye bunu zaten içeriyorsa bakiye değişmez, kayıt ${inBal}. İçermiyorsa bakiyeye de eklenir.</div>
+    <button class="btn" id="abY">Evet, bakiyede zaten var</button><button class="btn sec" id="abN">Hayır, bakiyeye de ekle</button><button class="btn sec" id="abC" style="background:none">Vazgeç (kaydetme)</button>`, box => {
+    $('#abY', box).onclick = () => cb(false);
+    $('#abN', box).onclick = () => cb(true);
+    $('#abC', box).onclick = cancel;
+  });
+}
 function saveTx() {
   if (EDIT && !S.tx.find(t => t.id === EDIT)) EDIT = null;
   const o0 = EDIT && S.tx.find(t => t.id === EDIT);
@@ -758,13 +768,7 @@ function saveTx() {
   if (abAc && abAc.openDate && rec.date < abAc.openDate) {
     if (form._ab === undefined && o0 && o0.pay === rec.pay && o0.date < abAc.openDate) form._ab = !!o0.ab;
     if (form._ab === undefined) {
-      openSheet(`<h2>Bakiyede zaten var mı?</h2><div>${esc(abAc.name)} bakiyesini <b>${dLabelY(abAc.openDate)}</b> tarihiyle girdin. Bu kayıt daha önce: <b>${dLabelY(rec.date)}</b>.</div>
-        <div class="mute" style="margin-top:6px">O gün yazdığın bakiye bunu zaten içeriyorsa bakiye değişmez, kayıt yalnız bu ayın hesabına girer. İçermiyorsa bakiyeye de eklenir.</div>
-        <button class="btn" id="abY">Evet, bakiyede zaten var</button><button class="btn sec" id="abN">Hayır, bakiyeye de ekle</button><button class="btn sec" id="abC" style="background:none">Vazgeç (kaydetme)</button>`, box => {
-        $('#abY', box).onclick = () => { form._ab = false; closeSheet(); saveTx(); };
-        $('#abN', box).onclick = () => { form._ab = true; closeSheet(); saveTx(); };
-        $('#abC', box).onclick = () => { delete form._ab; delete form._dup; closeSheet(); };
-      });
+      abAsk(abAc, rec.date, 'yalnız bu ayın hesabına girer', ab => { form._ab = ab; closeSheet(); saveTx(); }, () => { delete form._ab; delete form._dup; closeSheet(); });
       return;
     }
     if (form._ab) rec.ab = true;
@@ -1301,7 +1305,7 @@ function loanBlock() {
       <div class="row"><b style="font-size:17px">${esc(l.name)}</b><button class="btn sm" style="background:rgba(255,255,255,.18);color:#fff" data-le="${l.id}">Düzenle</button></div>
       <div class="row" style="margin-top:10px"><div><div style="font-size:12px;opacity:.75">Kalan taksitler toplamı</div><div class="big">${fmtTL0(rem)}</div></div>
       <div style="text-align:right"><div style="font-size:12px;opacity:.75">Aylık taksit</div><div style="font-weight:700">${fmtTL0(l.amount)}</div></div></div></div>
-      ${l.closed ? '<div class="hint">Kapatıldı.</div>' : `<div class="row"><span>${paidAll}/${tot} taksit ödendi</span><span class="mute">${sch.length} kaldı</span></div>
+      ${l.closed ? `<div class="hint">Kapatıldı${loanCloseTx(l.id).map(t => ` · ${dLabelY(t.date)} · ${fmtTL(t.amount)} ödendi`).join('')}.</div>` : `<div class="row"><span>${paidAll}/${tot} taksit ödendi</span><span class="mute">${sch.length} kaldı</span></div>
       <div class="bar"><i style="width:${pct * 100}%"></i></div>
       ${nx ? `<table class="st" style="margin-top:8px"><tr><td>Sonraki taksit</td><td>${dLabelY(nx.date)}</td></tr><tr><td>Son taksit</td><td>${ymLabel(ymOf(end))}</td></tr><tr><td>Ödeme yeri</td><td>${esc(payName(l.pay || 'nakit'))}</td></tr></table>` : '<div class="hint">Tüm taksitler ödendi ✓</div>'}`}
       ${l.rate > 0 && !l.tur && sch.length && /konut|mortgage|\bev kredi/i.test(l.name.toLocaleLowerCase('tr')) ? `<div class="hint warn" data-le="${l.id}" style="margin-top:8px">Bu bir konut kredisiyse türünü seç; vergisi farklı olduğu için kalan anapara şu an düşük görünüyor · <b>Düzenle ›</b></div>` : ''}
@@ -1340,7 +1344,7 @@ function loanSheet(id) {
     <div class="lbl">Para nereden çıkıyor</div><div class="chips" id="lpay"></div>
     <div class="mute" style="margin-top:6px">Kalan taksit = toplam − ödenen. “Sonraki taksit tarihi”ne henüz ödemediğin ilk taksitin tarihini yaz; taksit her ay o gün işlenir.</div>
     <button class="btn" id="ls">Kaydet</button>
-    ${id ? `<button class="btn sec" id="lclose">${l.closed ? 'Yeniden aç' : 'Erken kapattım (kalan taksitleri iptal et)'}</button><button class="btn danger" id="lx2">Krediyi sil</button>` : ''}`, box => {
+    ${id ? `<button class="btn sec" id="lclose">${l.closed ? 'Yeniden aç' : 'Erken kapattım'}</button><button class="btn danger" id="lx2">Krediyi sil</button>` : ''}`, box => {
     let tur = l.tur || '';
     const dt = () => { $('#ltur', box).innerHTML = [['', 'İhtiyaç, taşıt, diğer'], ['konut', 'Konut'], ['konut2', 'Konut (evim vardı)']].map(([k, n]) => `<button class="chip ${k === tur ? 'on' : ''}" data-k="${k}">${n}</button>`).join('');
       $('#lturn', box).textContent = tur === 'konut' ? 'Faize vergi eklenmez.' : tur === 'konut2' ? 'Krediyi alırken üzerine kayıtlı evin vardıysa faize BSMV (%15) eklenir.' : 'Faize KKDF ve BSMV (toplam %30) eklenir.';
@@ -1383,19 +1387,67 @@ function loanSheet(id) {
     };
     if (id) {
       $('#lclose', box).onclick = () => {
-        if (l.closed) { const T = today(); delete l.closed; const past = loanSched(l).filter(x => x.date <= T).length; l.closed = true;
-          if (past && !window.confirm(`Kapalı kaldığı aylardan ${past} taksit geçmiş tarihle gider olarak işlenecek. Bu taksitleri ödediysen Tamam'a bas; ödemediysen İptal'e basıp krediyi düzenle ekranından "Sonraki taksit tarihi"ni güncelle.`)) return; }
-        l.closed = !l.closed; if (!l.closed) delete l.closed; if (!l.closed) runLoans(); save(); closeSheet(); go('krediler'); };
+        if (!l.closed) {
+          if (loanSched(l).length) { loanCloseSheet(id); return; }
+          l.closed = true; save(); closeSheet(); go('krediler'); return; // kalan taksit yok, sorulacak ödeme de yok
+        }
+        const T = today(), kt = loanCloseTx(id); delete l.closed; const past = loanSched(l).filter(x => x.date <= T).length; l.closed = true;
+        const q = [kt.length ? `Kapatırken yazılan ${fmtTL(kt.reduce((t, x) => t + x.amount, 0))} ödeme kaydı silinecek.` : '',
+          past ? `Kapalı kaldığı aylardan ${past} taksit geçmiş tarihle gider olarak işlenecek. Bu taksitleri ödediysen Tamam'a bas; ödemediysen İptal'e basıp krediyi düzenle ekranından "Sonraki taksit tarihi"ni güncelle.` : ''].filter(Boolean).join('\n\n');
+        if (q && !window.confirm(q)) return;
+        if (kt.length && !snapOrAsk(`“${l.name}” kredisi yeniden açılmadan önce`)) return;
+        S.tx = S.tx.filter(t => !kt.includes(t)); LP = null;
+        delete l.closed; runLoans(); save(); closeSheet(); go('krediler');
+        if (kt.length) toast('Kredi yeniden açıldı', false, () => { if (restoreSnapshot()) go('krediler'); });
+      };
       $('#lx2', box).onclick = () => {
-        const n = S.tx.filter(t => t.loan === id).length;
+        const mine = t => t.loan === id || t.lk === id, n = S.tx.filter(mine).length;
         if (!window.confirm('Kredi silinsin mi?')) return;
         if (!snapOrAsk(`“${l.name}” kredisi silinmeden önce`)) return;
         const yc = S.cards.find(c => c.yap && c.yap.loan === id);
-        if (yc && window.confirm(`Bu kredi ${yc.name} kartının yapılandırmasından geldi. Kartın borcu yapılandırma öncesi hâline geri gelsin mi?\nTamam: kart borcu geri gelir, işlenmiş taksit kayıtları da silinir · İptal: yalnız kredi silinir`)) { for (const k of Object.keys(yc.per || {})) { delete yc.per[k].yap; delete yc.per[k].fz; } delete yc.yap; delete yc.closed; S.tx = S.tx.filter(t => t.loan !== id); IDX = null; MEMO = null; }
-        else if (n && window.confirm(`İşlenmiş ${n} taksit kaydı da silinsin mi?\nTamam: sil (yanlış girilmiş kredi) · İptal: geçmiş ödemeler giderlerde kalsın`)) S.tx = S.tx.filter(t => t.loan !== id);
-        else S.tx.forEach(t => { if (t.loan === id) delete t.loan; }); S.loans = S.loans.filter(x => x.id !== id); save(); closeSheet(); go('krediler'); toast('Kredi silindi', false, () => { if (restoreSnapshot()) go('krediler'); });
+        if (yc && window.confirm(`Bu kredi ${yc.name} kartının yapılandırmasından geldi. Kartın borcu yapılandırma öncesi hâline geri gelsin mi?\nTamam: kart borcu geri gelir, işlenmiş taksit kayıtları da silinir · İptal: yalnız kredi silinir`)) { for (const k of Object.keys(yc.per || {})) { delete yc.per[k].yap; delete yc.per[k].fz; } delete yc.yap; delete yc.closed; S.tx = S.tx.filter(t => !mine(t)); IDX = null; MEMO = null; }
+        else if (n && window.confirm(`İşlenmiş ${n} ${loanCloseTx(id).length ? 'taksit ve kapatma' : 'taksit'} kaydı da silinsin mi?\nTamam: sil (yanlış girilmiş kredi) · İptal: geçmiş ödemeler giderlerde kalsın`)) S.tx = S.tx.filter(t => !mine(t));
+        else S.tx.forEach(t => { if (t.loan === id) delete t.loan; if (t.lk === id) delete t.lk; }); S.loans = S.loans.filter(x => x.id !== id); save(); closeSheet(); go('krediler'); toast('Kredi silindi', false, () => { if (restoreSnapshot()) go('krediler'); });
       };
     }
+  });
+}
+// Erken kapatma ödemesi (lk alanıyla krediye bağlı; taksit sayısına girmez)
+const loanCloseTx = id => S.tx.filter(t => t.lk === id);
+function loanCloseSheet(id, v0) {
+  const l = loan(id), i0 = v0 || { amt: '', date: today(), pay: acct(l.pay) || card(l.pay) ? l.pay : 'nakit' }; let pay = i0.pay;
+  openSheet(`<h2>${esc(l.name)} · erken kapatma</h2>
+    <div class="mute">Kapatmak için bankaya ödediğin toplam tutarı yaz. ${l.rate > 0 ? `Kalan anapara yaklaşık ${fmtTL0(loanPrin(l))}; banka buna işlemiş faiz ve ücret ekleyebilir.` : `Kalan taksitlerin toplamı ${fmtTL0(loanRemain(l))}; kapatma tutarı genellikle bundan azdır.`}</div>
+    <div class="grid2"><div><div class="lbl">Ödenen tutar ₺</div><input class="fld" id="ka" inputmode="decimal" value="${esc(i0.amt)}"></div><div><div class="lbl">Tarih</div><input type="date" min="2000-01-01" max="${today()}" class="fld" id="kd" value="${i0.date}"></div></div>
+    <div class="lbl">Para nereden çıktı</div><div class="chips" id="kp"></div>
+    <button class="btn" id="ks">Krediyi kapat ve gideri yaz</button>
+    <button class="btn sec" id="kn">Ödemeyi zaten kaydettim, yalnız kapat</button>
+    <button class="btn sec" id="kc" style="background:none">Vazgeç</button>`, box => {
+    const draw = () => { $('#kp', box).innerHTML = (card(l.pay) ? [[l.pay, card(l.pay).name + ' ekstresine']] : []).concat([['nakit', 'Nakit / Banka']], (S.accts || []).map(a => [a.id, a.name])).map(([k, n]) => `<button class="chip ${k === pay ? 'on' : ''}" data-id="${k}">${esc(n)}</button>`).join(''); $$('#kp .chip', box).forEach(b => b.onclick = () => { pay = b.dataset.id; draw(); }); };
+    draw();
+    const close = tx => {
+      const date = $('#kd', box) ? $('#kd', box).value : tx.date;
+      if (!validDate(date) || date > today()) { toast('Geçerli bir tarih seç (bugünden ileri olamaz)', true); return; }
+      // Kapatma tarihinden sonraya kendiliğinden işlenmiş taksitler ödenmemiştir
+      const ex = S.tx.filter(t => t.loan === id && t.date > date), ds = ex.map(t => t.date).sort();
+      const del = ex.length > 0 && window.confirm(`Kapatma tarihinden (${dLabelY(date)}) sonra ${ex.length} taksit gider olarak işlenmiş (${dLabelY(ds[0])}${ds.length > 1 ? ' – ' + dLabelY(ds[ds.length - 1]) : ''}).\nTamam: bu taksitleri sil (ödemedin) · İptal: kalsın`);
+      if (!snapOrAsk(`“${l.name}” kredisi kapatılmadan önce`)) return;
+      if (del) { S.tx = S.tx.filter(t => !ex.includes(t)); LP = null; }
+      if (tx) S.tx.push(Object.assign({ id: uid(), kind: 'gider', cat: kredCat().id, inst: 1, note: `${l.name} erken kapatma`, lk: id }, tx));
+      l.closed = true; save(); closeSheet(); go('krediler');
+      toast(tx ? `Kredi kapatıldı · ${fmtTL(tx.amount)} gider yazıldı` : 'Kredi kapatıldı', false, () => { if (restoreSnapshot()) go('krediler'); });
+    };
+    $('#kc', box).onclick = () => loanSheet(id);
+    $('#kn', box).onclick = () => close(null);
+    $('#ks', box).onclick = () => {
+      const amt = $('#ka', box).value, amount = r2(parseAmount(amt)), date = $('#kd', box).value, ac = acct(pay);
+      if (!(amount > 0 && amount < 1e12)) { toast('Ödediğin tutarı gir (ör. 45.250,50)', true); return; }
+      if (!validDate(date) || date > today()) { toast('Geçerli bir tarih seç (bugünden ileri olamaz)', true); return; }
+      const dup = S.tx.find(t => t.kind === 'gider' && !t.loan && t.pay === pay && t.date === date && Math.abs(t.amount - amount) < 0.005);
+      if (dup && !window.confirm(`Aynı gün aynı tutarda bir gider zaten var: ${catName(dup.cat)} ${fmtTL(dup.amount)}${dup.note ? ' · ' + dup.note : ''}.\nTamam: yine de yaz · İptal: geri dön (“Ödemeyi zaten kaydettim”i seçebilirsin)`)) return;
+      if (ac && ac.openDate && date < ac.openDate) abAsk(ac, date, 'yalnız o ayın giderine girer', ab => close(Object.assign({ amount, date, pay }, ab ? { ab: true } : {})), () => loanCloseSheet(id, { amt, date, pay }));
+      else close({ amount, date, pay });
+    };
   });
 }
 function payTxs(id) {
@@ -1472,16 +1524,20 @@ function acctSheet(id) {
     };
   });
 }
-function depositSheet(id) {
-  const a = acct(id);
+function depositSheet(id, v0) {
+  const a = acct(id), i0 = v0 || { amt: '', date: today() };
   openSheet(`<h2>${esc(a.name)} · para yatır</h2>
     <div class="mute">Kendi paranı bu hesaba aktarman (borcu kapatma). Gelir olarak sayılmaz.</div>
-    <div class="grid2"><div><div class="lbl">Tutar ₺</div><input class="fld" id="da" inputmode="decimal"></div><div><div class="lbl">Tarih</div><input type="date" min="2000-01-01" max="2099-12-31" class="fld" id="dd" value="${today()}"></div></div>
+    <div class="grid2"><div><div class="lbl">Tutar ₺</div><input class="fld" id="da" inputmode="decimal" value="${esc(i0.amt)}"></div><div><div class="lbl">Tarih</div><input type="date" min="2000-01-01" max="2099-12-31" class="fld" id="dd" value="${i0.date}"></div></div>
     <button class="btn" id="ds">Kaydet</button>`, box => {
     $('#ds', box).onclick = () => {
-      const v = r2(parseAmount($('#da', box).value)); if (!(v > 0)) { toast('Tutar gir', true); return; }
-      S.tx.push({ id: uid(), kind: 'transfer', amount: r2(v), date: validDate($('#dd', box).value) ? $('#dd', box).value : today(), cat: null, pay: id, inst: 1, note: 'Hesaba para yatırma' });
-      save(); closeSheet(); toast('Kaydedildi'); vKartlar();
+      const amt = $('#da', box).value, v = r2(parseAmount(amt)); if (!(v > 0)) { toast('Tutar gir', true); return; }
+      const date = validDate($('#dd', box).value) ? $('#dd', box).value : today(), early = !!a.openDate && date < a.openDate;
+      const put = ab => {
+        S.tx.push(Object.assign({ id: uid(), kind: 'transfer', amount: v, date, cat: null, pay: id, inst: 1, note: 'Hesaba para yatırma' }, ab ? { ab: true } : {}));
+        save(); closeSheet(); toast(early && !ab ? 'Kaydedildi · bakiyede zaten vardı, bakiye değişmedi' : 'Kaydedildi'); vKartlar();
+      };
+      if (early) abAsk(a, date, 'yalnız listede görünür', put, () => depositSheet(id, { amt, date })); else put(false);
     };
   });
 }
@@ -2140,6 +2196,12 @@ function resetSheet() {
 /* ---------- Yenilikler ---------- */
 // Yeni sürümde bir madde eklemek için listenin başına daha büyük id ile ekle.
 const NEWS = [
+  { id: 7, title: 'Aralık 2026 · dört küçük düzeltme', items: [
+    ['Krediyi erken kapatmak', '“Erken kapattım” artık ödediğin tutarı, tarihi ve paranın nereden çıktığını sorar, gider olarak yazar. Yeniden açarsan bu kayıt silinir. Daha önce kapattığın kredinin ödemesi eksikse Kredi kategorisinde gider olarak ekle.'],
+    ['Esnek hesaba eski tarihli para yatırma', 'Tarih, bakiyeyi girdiğin günden önceyse uygulama “Bakiyede zaten var mı?” diye sorar. Önceden böyle girip bakiyeye yansımayan bir kayıt varsa silip yeniden gir.'],
+    ['Düzenli ödeme bildirimi', 'Bu ay zaten ödendi dediğin düzenli ödeme için o ay bildirim gelmez.'],
+    ['Büyük yazıda kart borcu', 'En büyük yazıda yüksek borç yandaki tutarın üstüne binmez.']
+  ] },
   { id: 6, title: 'Aralık 2026 · düzeltmeler', items: [
     ['Net varlıkta nakit', '“Durumu eşitle”de nakit ve bankadaki paranı yazdıysan artık net varlığa girer. Yazmadıysan Genel durum bunu söyler. Bu yüzden net varlığın bir kez yükselebilir.'],
     ['Miktarda nokta', '0.125 BTC artık 0,125 okunur. İki türlü okunabilen yazımda (2.125 gibi) uygulama sorar; kutunun altında okunan miktarı gösterir. Küçük miktarlar kırpılmaz. Daha önce noktayla girdiğin miktarları Birikim’den kontrol et.'],
@@ -2597,7 +2659,9 @@ async function _scheduleNotifs(ask) {
       const T0 = ymOf(today());
       for (const ym of [T0, addM(T0, 1), addM(T0, 2)]) {
         if (r.start && r.start > ym) continue;
-        const d = ymd(ym, r.day), [yy, mm, dd] = d.split('-').map(Number), dPre = new Date(yy, mm - 1, dd - n.days, 10, 0), dDay = new Date(yy, mm - 1, dd, 9, 30);
+        const d = ymd(ym, r.day), pt = S.tx.find(t => t.recur === r.id && ymOf(t.date) === ym);
+        if ((pt || (r.last && r.last >= ym)) && !(pt && pt.date === d)) continue; // bu ay zaten ödendi ya da işlendi
+        const [yy, mm, dd] = d.split('-').map(Number), dPre = new Date(yy, mm - 1, dd - n.days, 10, 0), dDay = new Date(yy, mm - 1, dd, 9, 30);
         if (dPre.getTime() > now && dPre.getTime() < lim) list.push({ id: nid(r.id + d + 'p'), title: `${r.name}: ödeme ${n.days} gün sonra`, body: `${fmtTL(r.amount)} · ${dLabelY(d)}`, schedule: { at: dPre, allowWhileIdle: true } });
         if (dDay.getTime() > now && dDay.getTime() < lim) list.push({ id: nid(r.id + d + 'd'), title: `${r.name}: bugün ödeme günü`, body: `${fmtTL(r.amount)} · düzenli ödeme`, schedule: { at: dDay, allowWhileIdle: true } });
       }
