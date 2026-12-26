@@ -1,16 +1,16 @@
 <!doctype html><meta charset=utf-8><title>Yerleşim denemesi (yapay veri)</title><style>body{margin:0;display:flex;flex-wrap:wrap;gap:8px;background:#888;font:12px sans-serif}iframe{border:0;background:#fff;display:block}</style><pre id=o style="width:100%;margin:0;background:#fff;white-space:pre-wrap">bekle</pre>
 <script>
-const q=new URLSearchParams(location.search),W=+(q.get('w')||360),H=+(q.get('h')||760),Z=+(q.get('z')||1.25),TAB=q.get('t')||'kartlar',Y=+(q.get('y')||0),DARK=q.get('d'),ACT=q.get('a');
+const q=new URLSearchParams(location.search),H=+(q.get('h')||760),Y=+(q.get('y')||0),DARK=q.get('d'),ACT=q.get('a');
 const cat=(id,name,kind)=>({id,name,kind,limit:0});
-const st={v:1,zoom:Z,theme:DARK?'dark':'light',cats:[cat('cm','Market','gider'),cat('ck','Kredi','gider'),cat('cg','Maaş','gelir')],
+const st={v:1,zoom:1,theme:DARK?'dark':'light',cats:[cat('cm','Market','gider'),cat('ck','Kredi','gider'),cat('cg','Maaş','gelir')],
 cards:[{id:'k1',name:'Örnek Bankası Platinum Kart',cut:15,due:25,limit:1000000,color:'#0f1b2d',per:{}},{id:'k2',name:'Kart B',cut:15,due:25,limit:2500000,color:'#7a1f2b',per:{}},{id:'k3',name:'Kart C',cut:5,due:15,limit:50000,color:'#08573f',per:{}}],
 accts:[{id:'a1',name:'Esnek hesap',limit:1500000,rate:4.08,open:-1234567.89,openDate:'2026-12-20'}],
 loans:[{id:'l1',name:'Konut',amount:123456,count:100,paid0:2,next:'2027-01-15',day:15,pay:'a1',rate:2.79,tur:'konut'}],
 tx:[{id:'t1',kind:'gider',amount:3456789,date:'2026-12-20',cat:'cm',pay:'k1',inst:1,note:''},{id:'t2',kind:'gider',amount:1234567,date:'2026-12-20',cat:'cm',pay:'k2',inst:1,note:''},{id:'t3',kind:'gider',amount:12345,date:'2026-12-20',cat:'cm',pay:'k3',inst:1,note:''}],recur:[],assets:[],nw:[]};
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-(async()=>{const out=[];for(const v of['eski','yeni']){localStorage.setItem('butce-defteri-v1',JSON.stringify(st));localStorage.setItem('butce-defteri-v1-yenilik','99');
-const f=document.createElement('iframe');f.width=W;f.height=H;f.src=v+'/index.html';document.body.append(f);await new Promise(r=>f.onload=r);await wait(600);const w=f.contentWindow;w.go(TAB);if(ACT)w.eval(ACT);w.scrollTo(0,Y);
+(async()=>{const out=[],show=!q.get('m');for(const [W,Z,TAB] of (show?[[+(q.get('w')||360),+(q.get('z')||1.25),q.get('t')||'kartlar']]:[320,360,384,412].flatMap(w=>[1,1.12,1.25].flatMap(z=>['kartlar','krediler'].map(t=>[w,z,t])))))for(const v of['eski','yeni']){st.zoom=Z;localStorage.setItem('butce-defteri-v1',JSON.stringify(st));localStorage.setItem('butce-defteri-v1-yenilik','99');
+const f=document.createElement('iframe');f.width=W;f.height=H;f.src=v+'/index.html';document.body.append(f);await new Promise(r=>f.onload=r);await wait(show?600:150);const w=f.contentWindow;w.go(TAB);if(ACT)w.eval(ACT);w.scrollTo(0,Y);
 const D=w.document,bad=[];D.querySelectorAll('.cardhead .row').forEach(r=>{const g=[...r.children].map(c=>{const n=D.createRange();n.selectNodeContents(c);return [...n.getClientRects()]});for(const a of g[0]||[])for(const b of g[1]||[])if(a.right>b.left+1&&a.left<b.right-1&&a.bottom>b.top+1&&a.top<b.bottom-1)bad.push(r.innerText.replace(/\s+/g,' '));const R=r.getBoundingClientRect();[...r.children].forEach(c=>{if(c.getBoundingClientRect().right>R.right+1)bad.push('taşma '+c.innerText)})});
-out.push(v+' '+W+'px ×'+Z+': '+([...new Set(bad)].join(' || ')||'çakışma yok')+' · yatay kayma '+(D.documentElement.scrollWidth>D.documentElement.clientWidth))}
+if(!show)f.remove();out.push(TAB+' '+v+' '+W+'px ×'+Z+': '+([...new Set(bad)].join(' || ')||'çakışma yok')+' · yatay kayma '+(D.documentElement.scrollWidth>D.documentElement.clientWidth))}
 o.textContent=out.join('\n')})();
 </script>

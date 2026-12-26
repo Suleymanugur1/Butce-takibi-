@@ -173,4 +173,5 @@ button[data-st],button[data-pay]{min-height:44px}
 .grid2{align-items:end}
 /* 1.47 — büyük yazıda yüksek tutar: sığmazsa yandaki tutar alt satıra geçer */
 .cardhead .row>div:first-child{min-width:auto}
+.cardhead .row>div:last-child{margin-left:auto}
 .cardhead .row>div:last-child>div:last-child{white-space:nowrap}
